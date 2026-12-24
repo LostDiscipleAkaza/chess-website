@@ -247,9 +247,9 @@
   </div>
 
   <div class="game-controls">
-    <button id="btn-resign" class="btn-outline btn-danger">Resign</button>
-    <button id="btn-new"    class="btn-outline">New Game</button>
-    <button id="btn-settings" class="btn-outline">⚙️ Settings</button>
+    <button id="btn-resign" type="button" class="btn-outline btn-danger">Resign</button>
+    <button id="btn-new"    type="button" class="btn-outline">New Game</button>
+    <button id="btn-settings" type="button" class="btn-outline">Settings</button>
   </div>
 
 </div>
@@ -259,9 +259,14 @@
   <div class="modal-box">
     <h2 id="modal-title">Game Over</h2>
     <p  id="modal-body"></p>
+    <p id="modal-save-status" class="save-status" role="status" aria-live="polite" style="display:none"></p>
     <div class="modal-actions">
-      <button id="modal-save" class="btn-primary">Save Game</button>
-      <a href="{{ url_for('game.dashboard') }}" class="btn-outline">Dashboard</a>
+      <button id="modal-save" type="button" class="btn-primary">Save Game</button>
+      {% if current_user.is_authenticated %}
+        <a href="{{ url_for('game.dashboard') }}" class="btn-outline">Dashboard</a>
+      {% else %}
+        <a href="{{ url_for('game.home') }}" class="btn-outline">Home</a>
+      {% endif %}
     </div>
   </div>
 </div>
@@ -277,7 +282,7 @@
 <!-- Settings modal -->
 <div class="modal-overlay" id="settings-modal" style="display:none">
   <div class="modal-box" style="max-width: 400px;">
-    <h2 style="margin-top: 0;">⚙️ Game Settings</h2>
+    <h2 style="margin-top: 0;">Game Settings</h2>
     
     <div style="margin: 1.2rem 0;">
       <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Board Theme</label>
@@ -336,9 +341,11 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
 <script>
-  const MODE     = "{{ mode }}";
-  const BOT_ID   = "{{ bot or '' }}";
-  const MY_COLOR = "{{ color }}";
+  const MODE             = {{ mode | tojson }};
+  const BOT_ID           = {{ (bot or '') | tojson }};
+  const MY_COLOR         = {{ color | tojson }};
+  const IS_AUTHENTICATED = {{ current_user.is_authenticated | tojson }};
+  const LOGIN_URL        = {{ url_for('auth.login', next=request.full_path.rstrip('?') if request.query_string else request.path) | tojson }};
 
   const chess    = new Chess();
   const moveList = document.getElementById('move-list');
@@ -346,8 +353,14 @@
   var ppTurn         = 'white';
   var selectedSquare = null;
   var botThinking    = false;
+  var gameEnded      = false;
   var prevFen        = null;
   var isDragging     = false;
+
+  function getCsrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') : '';
+  }
 
   // ── Piece images ─────────────────────────────────────────────
   var WIKI = {
@@ -368,6 +381,7 @@
   }
 
   function canMove() {
+    if (gameEnded)         return false;
     if (chess.game_over()) return false;
     if (botThinking)       return false;
     return chess.turn() === activeColor();
@@ -393,11 +407,17 @@
 
   function loadBotDialogue() {
     if (!BOT_ID) return;
-    fetch('/api/bot_dialogue/' + BOT_ID)
-      .then(function(r) { return r.json(); })
+    fetch('/api/bot_dialogue/' + encodeURIComponent(BOT_ID))
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to load dialogue');
+        return r.json();
+      })
       .then(function(data) {
         botDialogue = data;
         showNextGreeting();
+      })
+      .catch(function(err) {
+        console.warn('Could not load bot dialogue:', err);
       });
   }
 
@@ -602,13 +622,25 @@
   function fetchBotMove(fen) {
     fetch('/api/move', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCsrfToken(),
+      },
       body: JSON.stringify({ fen: fen, bot_id: BOT_ID, prev_fen: prevFen }),
     })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
+    .then(function(r) {
+      return r.json().catch(function() { return {}; }).then(function(d) {
+        return { ok: r.ok, status: r.status, data: d };
+      });
+    })
+    .then(function(res) {
       botThinking = false;
-      if (data.error) { setStatus('Engine error: ' + data.error); return; }
+      if (gameEnded) return;
+      var data = res.data;
+      if (!res.ok || data.error) {
+        setStatus('Engine error: ' + (data.error || ('HTTP ' + res.status)));
+        return;
+      }
       var uci  = data.move;
       var move = chess.move({
         from:      uci.slice(0, 2),
@@ -635,7 +667,7 @@
     })
     .catch(function() {
       botThinking = false;
-      setStatus('Connection error — try again');
+      if (!gameEnded) setStatus('Connection error — try again');
     });
   }
 
@@ -662,6 +694,7 @@
 
   function checkGameOver() {
     if (!chess.game_over()) return;
+    gameEnded = true;
     var title, body, result, botWon;
     if (chess.in_checkmate()) {
       var winner = chess.turn() === 'w' ? 'Black' : 'White';
@@ -688,32 +721,102 @@
   function showModal(title, body, result) {
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-body').textContent  = body;
-    document.getElementById('modal').style.display     = 'flex';
-    document.getElementById('modal-save').onclick = function() { saveGame(result); };
+    var saveBtn = document.getElementById('modal-save');
+    var statusEl = document.getElementById('modal-save-status');
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save Game';
+    if (!IS_AUTHENTICATED) {
+      statusEl.style.display = 'block';
+      statusEl.innerHTML = 'Guests cannot save games. <a href="' + LOGIN_URL + '">Log in</a> to save games to your history.';
+    } else {
+      statusEl.style.display = 'none';
+      statusEl.textContent = '';
+    }
+    document.getElementById('modal').style.display = 'flex';
+    saveBtn.onclick = function() { saveGame(result); };
   }
 
   function saveGame(result) {
+    var saveBtn = document.getElementById('modal-save');
+    var statusEl = document.getElementById('modal-save-status');
+    var pgn = chess.pgn();
+    if (!pgn) {
+      pgn = '[Result "' + result + '"]\n\n' + result;
+    }
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+
     fetch('/api/save', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCsrfToken(),
+      },
       body: JSON.stringify({
-        pgn: chess.pgn(), result: result,
-        mode: MODE, bot_name: BOT_ID, player_color: MY_COLOR,
+        pgn: pgn,
+        result: result,
+        mode: MODE,
+        bot_name: BOT_ID,
+        player_color: MY_COLOR,
       }),
     })
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      if (d.game_id) {
-        document.getElementById('modal-save').textContent = 'Saved';
-        document.getElementById('modal-save').disabled    = true;
+    .then(function(r) {
+      return r.json().catch(function() { return {}; }).then(function(d) {
+        return { ok: r.ok, status: r.status, data: d };
+      });
+    })
+    .then(function(res) {
+      statusEl.style.display = 'block';
+      if (!res.ok) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save Game';
+        if (res.status === 401) {
+          statusEl.innerHTML = 'Login required to save games. <a href="' + LOGIN_URL + '">Login</a>';
+        } else {
+          statusEl.textContent = res.data.error || ('Could not save game (HTTP ' + res.status + ').');
+        }
+        return;
       }
+      if (res.data.game_id) {
+        saveBtn.textContent = 'Saved';
+        if (typeof res.data.new_rating === 'number') {
+          var sign = res.data.change >= 0 ? '+' : '';
+          statusEl.textContent = 'Game saved. Rating: ' + res.data.new_rating + ' (' + sign + res.data.change + ')';
+        } else {
+          statusEl.textContent = 'Game saved.';
+        }
+      } else {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save Game';
+        statusEl.textContent = res.data.error || 'Could not save game.';
+      }
+    })
+    .catch(function() {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save Game';
+      statusEl.style.display = 'block';
+      statusEl.textContent = 'Network error while saving game.';
     });
   }
 
   document.getElementById('btn-resign').onclick = function() {
-    if (chess.game_over()) return;
-    showModal('You resigned.', 'Better luck next time.',
-              MY_COLOR === 'white' ? '0-1' : '1-0');
+    if (gameEnded || chess.game_over()) return;
+    gameEnded = true;
+    botThinking = false;
+    clearHighlights();
+    if (MODE === 'pass_and_play') {
+      var turnColor = chess.turn();
+      var loser  = (turnColor === 'w') ? 'White' : 'Black';
+      var winner = (turnColor === 'w') ? 'Black' : 'White';
+      var result = (turnColor === 'w') ? '0-1' : '1-0';
+      setStatus(loser + ' resigned. ' + winner + ' wins.');
+      showModal(loser + ' resigned.', winner + ' wins!', result);
+    } else {
+      setStatus('You resigned.');
+      showEndDialogue(true);
+      showModal('You resigned.', 'Better luck next time.',
+                MY_COLOR === 'white' ? '0-1' : '1-0');
+    }
   };
   document.getElementById('btn-new').onclick = function() {
     window.location.reload();

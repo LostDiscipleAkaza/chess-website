@@ -1,8 +1,10 @@
 flask
 python-chess
 requests
-sqlalchemy
+sqlalchemy>=2.1
 flask-sqlalchemy
 flask-login
+flask-wtf
 werkzeug
 gunicorn
+psycopg[binary]

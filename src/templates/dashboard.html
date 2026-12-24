@@ -5,14 +5,14 @@
 <div class="dashboard">
   <header class="dash-header">
     <h1>Welcome back, <span class="accent">{{ current_user.username }}</span></h1>
-    <p>Choose a mode to start playing.</p>
+    <p>Choose a mode to start playing. Rating: <span class="accent">{{ current_user.rating }}</span></p>
   </header>
 
   <section class="mode-cards">
     <div class="mode-card">
       <h2>Pass &amp; Play</h2>
       <p>Two players, one board. Take turns on the same device.</p>
-      <a href="{{ url_for('game.play_passandplay') }}" class="btn-primary">Play Now</a>
+      <a href="{{ url_for('game.play') }}" class="btn-primary">Play Now</a>
     </div>
 
     <div class="mode-card">
@@ -56,31 +56,32 @@
 {% block scripts %}
 <script>
   fetch('/api/bots')
-    .then(r => r.json())
-    .then(bots => {
-      const grid = document.getElementById('bot-grid');
-      grid.innerHTML = bots.map(bot => `
-        <div class="bot-card">
-          <div class="bot-initial">${bot.name.charAt(0)}</div>
-          <h3>${bot.name}</h3>
-          <p class="bot-elo">Elo ~${bot.elo}</p>
-          <p class="bot-desc">${bot.description}</p>
-          <div class="bot-actions">
-            <button class="btn-sm"        onclick="startGame('${bot.id}','white')">White</button>
-            <button class="btn-sm btn-outline" onclick="startGame('${bot.id}','black')">Black</button>
-          </div>
-        </div>
-      `).join('');
+    .then(function(r) {
+      if (!r.ok) throw new Error('Failed to load bots');
+      return r.json();
+    })
+    .then(function(bots) {
+      var grid = document.getElementById('bot-grid');
+      grid.innerHTML = bots.map(function(bot) {
+        return '<div class="bot-card">' +
+          '<div class="bot-initial">' + bot.name.charAt(0) + '</div>' +
+          '<h3>' + bot.name + '</h3>' +
+          '<p class="bot-elo">Elo ~' + bot.elo + '</p>' +
+          '<p class="bot-desc">' + bot.description + '</p>' +
+          '<div class="bot-actions">' +
+            '<button type="button" class="btn-sm" onclick="startGame(\'' + bot.id + '\',\'white\')">White</button>' +
+            '<button type="button" class="btn-sm btn-outline" onclick="startGame(\'' + bot.id + '\',\'black\')">Black</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    })
+    .catch(function() {
+      document.getElementById('bot-grid').innerHTML =
+        '<p class="loading-text">Could not load bots. Refresh to retry.</p>';
     });
 
   function startGame(botId, color) {
-    fetch('/api/play_token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'bot', bot: botId, color: color }),
-    })
-    .then(r => r.json())
-    .then(d => { window.location.href = '/play/' + d.token; });
+    window.location.href = '/play?mode=bot&bot=' + encodeURIComponent(botId) + '&color=' + encodeURIComponent(color);
   }
 </script>
 {% endblock %}

@@ -1,13 +1,17 @@
 from extensions import db, login_manager
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime
+from datetime import datetime, timezone
 import secrets
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 @login_manager.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    return db.session.get(User, int(user_id))
 
 
 class User(UserMixin, db.Model):
@@ -17,8 +21,8 @@ class User(UserMixin, db.Model):
     username      = db.Column(db.String(64), unique=True, nullable=False)
     email         = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)
-    rating        = db.Column(db.Integer, default=1200)   # NEW — Elo rating
-    created_at    = db.Column(db.DateTime, default=datetime.utcnow)
+    rating        = db.Column(db.Integer, default=1200)
+    created_at    = db.Column(db.DateTime, default=_utcnow)
 
     games = db.relationship('Game', backref='player', lazy=True)
 
@@ -35,18 +39,17 @@ class User(UserMixin, db.Model):
 class Game(db.Model):
     __tablename__ = 'games'
 
-    id           = db.Column(db.Integer, primary_key=True)
-    token        = db.Column(db.String(16), unique=True, nullable=False, default=lambda: secrets.token_urlsafe(8))
-    user_id      = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
-    pgn          = db.Column(db.Text, nullable=False)
-    result       = db.Column(db.String(10))
-    mode         = db.Column(db.String(20))
-    bot_name     = db.Column(db.String(50))
-    player_color = db.Column(db.String(10))
-    # NEW — store accuracy after review
+    id             = db.Column(db.Integer, primary_key=True)
+    token          = db.Column(db.String(16), unique=True, nullable=False, default=lambda: secrets.token_urlsafe(8))
+    user_id        = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    pgn            = db.Column(db.Text, nullable=False)
+    result         = db.Column(db.String(10))
+    mode           = db.Column(db.String(20))
+    bot_name       = db.Column(db.String(50))
+    player_color   = db.Column(db.String(10))
     white_accuracy = db.Column(db.Float, nullable=True)
     black_accuracy = db.Column(db.Float, nullable=True)
-    played_at    = db.Column(db.DateTime, default=datetime.utcnow)
+    played_at      = db.Column(db.DateTime, default=_utcnow)
 
     def to_dict(self):
         return {

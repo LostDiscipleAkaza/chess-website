@@ -187,11 +187,11 @@
     <div id="replay-board"></div>
 
     <div class="replay-nav">
-      <button onclick="goTo(0)">⏮</button>
-      <button onclick="step(-1)">◀</button>
+      <button type="button" onclick="goTo(0)" aria-label="First move">&laquo;</button>
+      <button type="button" onclick="step(-1)" aria-label="Previous move">&lsaquo;</button>
       <span class="move-indicator" id="move-indicator">Start</span>
-      <button onclick="step(1)">▶</button>
-      <button onclick="goTo(positions.length-1)">⏭</button>
+      <button type="button" onclick="step(1)" aria-label="Next move">&rsaquo;</button>
+      <button type="button" onclick="goTo(positions.length-1)" aria-label="Last move">&raquo;</button>
     </div>
 
     <!-- Move classification highlight -->
@@ -433,6 +433,11 @@ function renderMoveList(withClassifications) {
 renderMoveList(false);
 
 // ── Analysis ──────────────────────────────────────────────────
+function getCsrfToken() {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  return meta ? meta.getAttribute('content') : '';
+}
+
 function analyseGame() {
   const btn = document.getElementById('analyse-btn');
   btn.disabled = true;
@@ -443,7 +448,10 @@ function analyseGame() {
 
   fetch('/api/review', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': getCsrfToken(),
+    },
     body: JSON.stringify({
     pgn:          PGN,
     player_color: PLAYER_COLOR,
@@ -452,10 +460,10 @@ function analyseGame() {
     mode:         "{{ game.mode }}",
 }),
   })
-  .then(r => r.json())
-  .then(data => {
-    if (data.error) {
-      document.getElementById('acc-loader').textContent = 'Error: ' + data.error;
+  .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok, status: r.status, data })))
+  .then(({ ok, status, data }) => {
+    if (!ok || data.error) {
+      document.getElementById('acc-loader').textContent = 'Error: ' + (data.error || ('HTTP ' + status));
       btn.disabled = false;
       btn.textContent = 'Retry Analysis';
       return;
@@ -485,7 +493,7 @@ function analyseGame() {
     updateEvalBar();
     updateMoveHighlight();
 
-    btn.textContent = 'Analysis Complete ✓';
+    btn.textContent = 'Analysis Complete';
   })
   .catch(err => {
     document.getElementById('acc-loader').textContent = 'Failed: ' + err.message;

@@ -6,74 +6,62 @@ Each (bot_id, event) pair cycles through its lines sequentially.
 
 import json
 import os
+from rating import get_bot_rating
 
 BOTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bots')
 
-# Public manifest returned by /api/bots
-BOTS_MANIFEST = [
+_BOT_DEFINITIONS = [
     {
-    'id': 'recruit',
-    'name': 'Recruit',
-    'elo': 400,
-    'description': 'Ambitious soldier chasing impossible dreams.',
-},
+        'id': 'recruit',
+        'name': 'Recruit',
+        'description': 'Ambitious soldier chasing impossible dreams.',
+    },
+    {
+        'id': 'guard',
+        'name': 'Guard',
+        'description': 'Loyal protector of kingdom gates.',
+    },
+    {
+        'id': 'scout',
+        'name': 'Scout',
+        'description': 'Wisdom across squares.',
+    },
+    {
+        'id': 'squad_leader',
+        'name': 'Squad Leader',
+        'description': 'Responsible leader.',
+    },
+    {
+        'id': 'field_captain',
+        'name': 'Field Captain',
+        'description': 'Veteran commander.',
+    },
+    {
+        'id': 'royal_knight',
+        'name': 'Royal Knight',
+        'description': 'Hero of the kingdom.',
+    },
+    {
+        'id': 'grand_marshal',
+        'name': 'Grand Marshal',
+        'description': 'Supreme strategist.',
+    },
+    {
+        'id': 'monarch',
+        'name': 'Monarch',
+        'description': 'Burdened King.',
+    },
+    {
+        'id': 'sovereign',
+        'name': 'Sovereign',
+        'description': 'The Creator.',
+    },
+]
 
-{
-    'id': 'guard',
-    'name': 'Guard',
-    'elo': 700,
-    'description': 'Loyal protector of kingdom gates.',
-},
-
-{
-    'id': 'scout',
-    'name': 'Scout',
-    'elo': 1000,
-    'description': 'Wisdom across squares.',
-},
-
-{
-    'id': 'squad_leader',
-    'name': 'Squad Leader',
-    'elo': 1300,
-    'description': 'Responsible leader.',
-},
-
-{
-    'id': 'field_captain',
-    'name': 'Field Captain',
-    'elo': 1700,
-    'description': 'Veteran commander.',
-},
-
-{
-    'id': 'royal_knight',
-    'name': 'Royal Knight',
-    'elo': 2100,
-    'description': 'Hero of the kingdom.',
-},
-
-{
-    'id': 'grand_marshal',
-    'name': 'Grand Marshal',
-    'elo': 2500,
-    'description': 'Supreme strategist.',
-},
-
-{
-    'id': 'monarch',
-    'name': 'Monarch',
-    'elo': 2800,
-    'description': 'Burdened King.',
-},
-
-{
-    'id': 'sovereign',
-    'name': 'Sovereign',
-    'elo': 3100,
-    'description': 'The Creator.',
-}
-
+# Public manifest returned by /api/bots; Elo comes from rating.get_bot_rating().
+BOTS_MANIFEST = [
+    {**bot, 'elo': get_bot_rating(bot['id'])}
+    for bot in _BOT_DEFINITIONS
 ]
 
 # Cache loaded JSON in memory
