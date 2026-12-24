@@ -22,3 +22,15 @@ src/instance/
 # Local binaries
 stockfish-windows-x86-64-avx2/
 *.exe
+
+# Android TWA signing keys & build artifacts (never commit!)
+*.keystore
+*.jks
+*.pk8
+*.pem
+signing.properties
+key.properties
+twa-build/
+*.apk
+*.aab
+assetlinks.json

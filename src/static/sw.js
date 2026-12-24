@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const STATIC_CACHE = 'my-chess-static-' + CACHE_VERSION;
 
 const PRECACHE_URLS = [
@@ -66,6 +66,7 @@ function isNeverCached(pathname) {
   if (NEVER_CACHE_EXACT.has(pathname)) return true;
   if (pathname.startsWith('/api/')) return true;
   if (pathname.startsWith('/replay/')) return true;
+  if (pathname.startsWith('/.well-known/')) return true;
   return false;
 }
 
