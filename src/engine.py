@@ -3,9 +3,12 @@ engine.py
 Uses chess-api.com (free Stockfish 18) instead of a local binary.
 """
 
+import logging
 import chess
 import requests
 import random
+
+logger = logging.getLogger(__name__)
 
 API_URL = "https://chess-api.com/v1"
 BLUNDER_THRESHOLD = 200
@@ -89,18 +92,14 @@ def get_bot_move(fen: str, bot_id: str) -> tuple[str, str]:
         "maxThinkingTime": profile["maxThinkingTime"],
     }
 
-    try:
-        resp = requests.post(API_URL, json=payload, timeout=10)
-        resp.raise_for_status()
-        data = resp.json()
-        uci_move = data["move"]
-        board.push_uci(uci_move)
-        return uci_move, board.fen()
-    except Exception as e:
-        # Fallback: random legal move so the game never freezes
-        move = random.choice(list(board.legal_moves))
-        board.push(move)
-        return move.uci(), board.fen()
+    resp = requests.post(API_URL, json=payload, timeout=10)
+    resp.raise_for_status()
+    data = resp.json()
+    uci_move = data.get("move")
+    if not uci_move:
+        raise ValueError("Engine response missing move")
+    board.push_uci(uci_move)
+    return uci_move, board.fen()
 
 
 def _evaluate(fen: str) -> int | None:
@@ -117,7 +116,8 @@ def _evaluate(fen: str) -> int | None:
             return None
         cp = data.get("centipawns")
         return int(cp) if cp is not None else None
-    except Exception:
+    except Exception as exc:
+        logger.warning('Engine evaluation failed for %s: %s', fen, exc)
         return None
 
 

@@ -1,3 +1,24 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments & env files
+.venv/
+venv/
+.env
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+instance/
+src/instance/
+
+# Testing & caches
+.pytest_cache/
+.coverage
+
+# Local binaries
 stockfish-windows-x86-64-avx2/
 *.exe
-__pycache__/

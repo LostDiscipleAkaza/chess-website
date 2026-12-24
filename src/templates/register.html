@@ -6,17 +6,18 @@
   <div class="auth-card">
     <h1>Register</h1>
     <form method="POST" action="{{ url_for('auth.register') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <div class="form-group">
-        <label>Username</label>
-        <input type="text" name="username" required autocomplete="username" />
+        <label for="reg-username">Username</label>
+        <input id="reg-username" type="text" name="username" required autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" />
       </div>
       <div class="form-group">
-        <label>Email</label>
-        <input type="email" name="email" required autocomplete="email" />
+        <label for="reg-email">Email</label>
+        <input id="reg-email" type="email" name="email" required autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" />
       </div>
       <div class="form-group">
-        <label>Password</label>
-        <input type="password" name="password" required autocomplete="new-password" minlength="6" />
+        <label for="reg-password">Password</label>
+        <input id="reg-password" type="password" name="password" required autocomplete="new-password" minlength="6" />
       </div>
       <button type="submit" class="btn-primary btn-full">Create Account</button>
     </form>

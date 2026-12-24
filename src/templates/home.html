@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+{% block title %}My Chess{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+  <section class="hero-card">
+    <h1>My Chess</h1>
+    <p>Play pass-and-play or challenge personality-driven AI opponents. Log in to save games and track your rating.</p>
+    <div class="hero-actions">
+      <a href="{{ url_for('game.play') }}" class="btn-primary">Play</a>
+      <a href="{{ url_for('auth.login') }}" class="btn-outline">Login</a>
+    </div>
+  </section>
+
+  <section class="mode-cards">
+    <div class="mode-card">
+      <h2>Pass &amp; Play</h2>
+      <p>Two players, one board. Take turns on the same device.</p>
+      <a href="{{ url_for('game.play') }}" class="btn-primary">Play Now</a>
+    </div>
+
+    <div class="mode-card">
+      <h2>Play vs Bot</h2>
+      <p>Challenge one of our personality-driven AI opponents.</p>
+      <a href="#bot-select" class="btn-primary">Choose Bot</a>
+    </div>
+  </section>
+
+  <section class="bot-select" id="bot-select">
+    <h2>Choose Your Opponent</h2>
+    <div class="bot-grid" id="bot-grid">
+      <p class="loading-text">Loading bots...</p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  fetch('/api/bots')
+    .then(function(r) {
+      if (!r.ok) throw new Error('Failed to load bots');
+      return r.json();
+    })
+    .then(function(bots) {
+      var grid = document.getElementById('bot-grid');
+      grid.innerHTML = bots.map(function(bot) {
+        var name = escapeHtml(bot.name);
+        var desc = escapeHtml(bot.description);
+        var elo  = escapeHtml(bot.elo);
+        var id   = escapeHtml(bot.id);
+        return '<div class="bot-card">' +
+          '<div class="bot-initial">' + name.charAt(0) + '</div>' +
+          '<h3>' + name + '</h3>' +
+          '<p class="bot-elo">Elo ~' + elo + '</p>' +
+          '<p class="bot-desc">' + desc + '</p>' +
+          '<div class="bot-actions">' +
+            '<button type="button" class="btn-sm" onclick="startGame(\'' + id + '\',\'white\')">White</button>' +
+            '<button type="button" class="btn-sm btn-outline" onclick="startGame(\'' + id + '\',\'black\')">Black</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    })
+    .catch(function() {
+      document.getElementById('bot-grid').innerHTML =
+        '<p class="loading-text">Could not load bots. Refresh to retry.</p>';
+    });
+
+  function startGame(botId, color) {
+    window.location.href = '/play?mode=bot&bot=' + encodeURIComponent(botId) + '&color=' + encodeURIComponent(color);
+  }
+</script>
+{% endblock %}

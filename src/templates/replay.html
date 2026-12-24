@@ -179,7 +179,7 @@
   <div class="board-col">
     <div style="font-size:.82rem;color:var(--muted)">
       {{ game.played_at.strftime('%b %d, %Y') }} ·
-      {{ game.mode.replace('_',' ').title() }}
+      {{ (game.mode or 'unknown').replace('_',' ').title() }}
       {% if game.bot_name %} · vs {{ game.bot_name }}{% endif %}
       · <strong>{{ game.result }}</strong>
     </div>
@@ -187,11 +187,11 @@
     <div id="replay-board"></div>
 
     <div class="replay-nav">
-      <button onclick="goTo(0)">⏮</button>
-      <button onclick="step(-1)">◀</button>
+      <button type="button" onclick="goTo(0)" aria-label="First move">&laquo;</button>
+      <button type="button" onclick="step(-1)" aria-label="Previous move">&lsaquo;</button>
       <span class="move-indicator" id="move-indicator">Start</span>
-      <button onclick="step(1)">▶</button>
-      <button onclick="goTo(positions.length-1)">⏭</button>
+      <button type="button" onclick="step(1)" aria-label="Next move">&rsaquo;</button>
+      <button type="button" onclick="goTo(positions.length-1)" aria-label="Last move">&raquo;</button>
     </div>
 
     <!-- Move classification highlight -->
@@ -275,7 +275,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
 <script>
 const PGN          = {{ game.pgn | tojson }};
-const PLAYER_COLOR = "{{ game.player_color }}";
+const PLAYER_COLOR = {{ (game.player_color or 'white') | tojson }};
+const GAME_RESULT  = {{ (game.result or '') | tojson }};
+const GAME_BOT     = {{ (game.bot_name or '') | tojson }};
+const GAME_MODE    = {{ (game.mode or '') | tojson }};
 const WIKI = {
   wK:'4/42/Chess_klt45.svg', wQ:'1/15/Chess_qlt45.svg',
   wR:'7/72/Chess_rlt45.svg', wB:'b/b1/Chess_blt45.svg',
@@ -384,7 +387,12 @@ function updateMoveHighlight() {
   if (!reviewData || cursor === 0) { el.textContent = ''; return; }
   const m = reviewData.moves[cursor - 1];
   if (!m) { el.textContent = ''; return; }
-  el.innerHTML = `<span style="color:${m.color_hex};font-weight:700">${m.symbol} ${m.classification.charAt(0).toUpperCase()+m.classification.slice(1)}</span>`;
+  el.textContent = '';
+  const span = document.createElement('span');
+  span.style.color = m.color_hex;
+  span.style.fontWeight = '700';
+  span.textContent = `${m.symbol} ${m.classification.charAt(0).toUpperCase() + m.classification.slice(1)}`;
+  el.appendChild(span);
 }
 
 function highlightActiveMove() {
@@ -433,6 +441,11 @@ function renderMoveList(withClassifications) {
 renderMoveList(false);
 
 // ── Analysis ──────────────────────────────────────────────────
+function getCsrfToken() {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  return meta ? meta.getAttribute('content') : '';
+}
+
 function analyseGame() {
   const btn = document.getElementById('analyse-btn');
   btn.disabled = true;
@@ -443,19 +456,22 @@ function analyseGame() {
 
   fetch('/api/review', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': getCsrfToken(),
+    },
     body: JSON.stringify({
     pgn:          PGN,
     player_color: PLAYER_COLOR,
-    result:       "{{ game.result }}",
-    bot_id:       "{{ game.bot_name or '' }}",
-    mode:         "{{ game.mode }}",
+    result:       GAME_RESULT,
+    bot_id:       GAME_BOT,
+    mode:         GAME_MODE,
 }),
   })
-  .then(r => r.json())
-  .then(data => {
-    if (data.error) {
-      document.getElementById('acc-loader').textContent = 'Error: ' + data.error;
+  .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok, status: r.status, data })))
+  .then(({ ok, status, data }) => {
+    if (!ok || data.error) {
+      document.getElementById('acc-loader').textContent = 'Error: ' + (data.error || ('HTTP ' + status));
       btn.disabled = false;
       btn.textContent = 'Retry Analysis';
       return;
@@ -485,7 +501,7 @@ function analyseGame() {
     updateEvalBar();
     updateMoveHighlight();
 
-    btn.textContent = 'Analysis Complete ✓';
+    btn.textContent = 'Analysis Complete';
   })
   .catch(err => {
     document.getElementById('acc-loader').textContent = 'Failed: ' + err.message;

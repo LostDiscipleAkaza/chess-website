@@ -405,6 +405,38 @@ a:hover { color: var(--accent2); }
   font-size: 1.8rem;
   margin-bottom: 1.5rem;
 }
+/* ── Home hero & save status ────────────────────────────────── */
+.hero-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.hero-card h1 {
+  font-family: var(--font-head);
+  font-size: 2rem;
+  color: var(--accent);
+}
+.hero-card p {
+  color: var(--text2);
+  font-size: .95rem;
+  max-width: 560px;
+}
+.hero-actions {
+  display: flex;
+  gap: .75rem;
+  flex-wrap: wrap;
+  margin-top: .25rem;
+}
+.save-status {
+  color: var(--text2);
+  font-size: .85rem;
+  margin: -.5rem 0 1.25rem;
+}
+
 .pagination {
   display: flex;
   gap: 1rem;

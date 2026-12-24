@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
   <title>{% block title %}My Chess{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
@@ -12,7 +13,7 @@
 <body>
 
 <nav class="navbar">
-  <a class="nav-brand" href="{{ url_for('game.dashboard') }}">My Chess</a>
+  <a class="nav-brand" href="{{ url_for('game.home') }}">My Chess</a>
   <div class="nav-links">
     {% if current_user.is_authenticated %}
       <a href="{{ url_for('game.dashboard') }}">Home</a>
@@ -20,6 +21,7 @@
       <span class="nav-user">{{ current_user.username }}</span>
       <a href="{{ url_for('auth.logout') }}" class="btn-outline">Logout</a>
     {% else %}
+      <a href="{{ url_for('game.play') }}">Play</a>
       <a href="{{ url_for('auth.login') }}">Login</a>
       <a href="{{ url_for('auth.register') }}" class="btn-primary">Register</a>
     {% endif %}
