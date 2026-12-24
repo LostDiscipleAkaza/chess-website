@@ -4,6 +4,7 @@ sqlalchemy>=2.1
 flask-sqlalchemy
 flask-login
 flask-wtf
+flask-limiter
 werkzeug
 gunicorn
 psycopg[binary]

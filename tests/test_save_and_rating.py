@@ -26,17 +26,17 @@ def test_guest_save_returns_401_json(client):
     assert 'error' in data
 
 
-@pytest.mark.parametrize('player_color,win_result,loss_result', [
-    ('white', '1-0', '0-1'),
-    ('black', '0-1', '1-0'),
+@pytest.mark.parametrize('player_color,win_result,win_pgn,loss_result', [
+    ('white', '1-0', '1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0', '0-1'),
+    ('black', '0-1', '1. f3 e5 2. g4 Qh4# 0-1', '1-0'),
 ])
-def test_bot_save_updates_elo_for_white_and_black_win_loss(app, client, player_color, win_result, loss_result):
+def test_bot_save_updates_elo_for_white_and_black_win_loss(app, client, player_color, win_result, win_pgn, loss_result):
     user_id = create_user(app, username=f'player_{player_color}', email=f'{player_color}@example.com', rating=1200)
     login_as(client, username=f'player_{player_color}')
 
     # Win against equal-ish / 1300-rated Squad Leader
     win_resp = _save_game(client, {
-        'pgn': f'1. e4 e5 {win_result}',
+        'pgn': win_pgn,
         'result': win_result,
         'mode': 'bot',
         'bot_name': 'squad_leader',
@@ -48,7 +48,7 @@ def test_bot_save_updates_elo_for_white_and_black_win_loss(app, client, player_c
     assert win_data['new_rating'] > 1200
     win_change = win_data['change']
 
-    # Reset rating to 1200 and verify loss
+    # Reset rating to 1200 and verify loss (via player resignation)
     with app.app_context():
         user = db.session.get(User, user_id)
         assert user.rating == win_data['new_rating']
@@ -72,11 +72,12 @@ def test_bot_save_updates_elo_for_white_and_black_win_loss(app, client, player_c
 def test_bot_save_color_symmetry_and_draws(app, client):
     w_id = create_user(app, username='w_user', email='w@example.com', rating=1200)
     b_id = create_user(app, username='b_user', email='b@example.com', rating=1200)
+    threefold_pgn = '1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2'
 
     # White draw vs higher-rated Squad Leader (1300) gains rating
     login_as(client, username='w_user')
     w_draw = _save_game(client, {
-        'pgn': '1. e4 e5 1/2-1/2',
+        'pgn': threefold_pgn,
         'result': '1/2-1/2',
         'mode': 'bot',
         'bot_name': 'squad_leader',
@@ -87,7 +88,7 @@ def test_bot_save_color_symmetry_and_draws(app, client):
     # Black draw vs higher-rated Squad Leader (1300) gains identical rating
     login_as(client, username='b_user')
     b_draw = _save_game(client, {
-        'pgn': '1. e4 e5 1/2-1/2',
+        'pgn': threefold_pgn,
         'result': '1/2-1/2',
         'mode': 'bot',
         'bot_name': 'squad_leader',
@@ -108,7 +109,7 @@ def test_bot_save_color_symmetry_and_draws(app, client):
     assert get_bot_rating('scout') == 1000
     login_as(client, username='w_user')
     w_low_draw = _save_game(client, {
-        'pgn': '1. e4 e5 1/2-1/2',
+        'pgn': threefold_pgn,
         'result': '1/2-1/2',
         'mode': 'bot',
         'bot_name': 'scout',
@@ -118,7 +119,7 @@ def test_bot_save_color_symmetry_and_draws(app, client):
 
     login_as(client, username='b_user')
     b_low_draw = _save_game(client, {
-        'pgn': '1. e4 e5 1/2-1/2',
+        'pgn': threefold_pgn,
         'result': '1/2-1/2',
         'mode': 'bot',
         'bot_name': 'scout',
@@ -129,13 +130,17 @@ def test_bot_save_color_symmetry_and_draws(app, client):
     assert w_low_draw['change'] == b_low_draw['change']
 
 
-@pytest.mark.parametrize('result', ['1-0', '0-1', '1/2-1/2'])
-def test_pass_and_play_save_does_not_change_elo(app, client, result):
+@pytest.mark.parametrize('result,pgn', [
+    ('1-0', '1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0'),
+    ('0-1', '1. f3 e5 2. g4 Qh4# 0-1'),
+    ('1/2-1/2', '1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2'),
+])
+def test_pass_and_play_save_does_not_change_elo(app, client, result, pgn):
     user_id = create_user(app, username='pp_user', email='pp@example.com', rating=1345)
     login_as(client, username='pp_user')
 
     resp = _save_game(client, {
-        'pgn': f'1. e4 e5 {result}',
+        'pgn': pgn,
         'result': result,
         'mode': 'pass_and_play',
         'bot_name': '',

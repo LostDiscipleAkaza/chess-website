@@ -37,42 +37,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/bots-config.js') }}"></script>
-<script>
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  (function renderBotGrid() {
-    var grid = document.getElementById('bot-grid');
-    if (!window.ChessBots || !ChessBots.CHESS_BOTS.length) {
-      grid.innerHTML = '<p class="loading-text">Could not load bot configuration.</p>';
-      return;
-    }
-    grid.innerHTML = ChessBots.CHESS_BOTS.map(function(bot) {
-      var name = escapeHtml(bot.name);
-      var desc = escapeHtml(bot.description);
-      var elo  = escapeHtml(ChessBots.formatApproxElo(bot));
-      var id   = escapeHtml(bot.id);
-      return '<div class="bot-card">' +
-        '<div class="bot-initial">' + name.charAt(0) + '</div>' +
-        '<h3>' + name + '</h3>' +
-        '<p class="bot-elo">' + elo + '</p>' +
-        '<p class="bot-desc">' + desc + '</p>' +
-        '<div class="bot-actions">' +
-          '<button type="button" class="btn-sm" onclick="startGame(\'' + id + '\',\'white\')">White</button>' +
-          '<button type="button" class="btn-sm btn-outline" onclick="startGame(\'' + id + '\',\'black\')">Black</button>' +
-        '</div>' +
-      '</div>';
-    }).join('');
-  })();
-
-  function startGame(botId, color) {
-    window.location.href = '/play?mode=bot&bot=' + encodeURIComponent(botId) + '&color=' + encodeURIComponent(color);
-  }
-</script>
+<script src="{{ url_for('static', filename='js/bot-grid.js') }}"></script>
 {% endblock %}

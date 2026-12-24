@@ -98,6 +98,11 @@
           player_color: game.player_color || 'white',
           offline: true,
           played_at: game.played_at || new Date().toISOString(),
+          owner_id: (game.owner_id !== undefined) ? game.owner_id : null,
+          owner_username: game.owner_username || null,
+          status: game.status || 'pending',
+          error: game.error || null,
+          failed_at: game.failed_at || null,
         };
         return withStore('readwrite', function (store) {
           return store.put(record);
@@ -114,6 +119,44 @@
         });
       },
 
+      getUploadableGames: function () {
+        return withStore('readonly', function (store) {
+          return store.getAll();
+        }).then(function (items) {
+          return Array.isArray(items) ? items.filter(function (g) { return g.status !== 'failed'; }) : [];
+        });
+      },
+
+      markPendingGameFailed: function (clientUuid, errorMsg) {
+        return openDb(idbFactory).then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var tx = db.transaction(STORE_NAME, 'readwrite');
+            var store = tx.objectStore(STORE_NAME);
+            var req = store.get(clientUuid);
+            var updated = null;
+            req.onsuccess = function () {
+              var existing = req.result;
+              if (existing) {
+                updated = Object.assign({}, existing, {
+                  status: 'failed',
+                  error: errorMsg || 'Upload rejected',
+                  failed_at: new Date().toISOString(),
+                });
+                store.put(updated);
+              }
+            };
+            tx.oncomplete = function () {
+              db.close();
+              resolve(updated);
+            };
+            tx.onerror = function () {
+              db.close();
+              reject(tx.error || new Error('Failed to mark game as failed'));
+            };
+          });
+        });
+      },
+
       removePendingGame: function (clientUuid) {
         return withStore('readwrite', function (store) {
           return store.delete(clientUuid);
@@ -123,6 +166,15 @@
       countPendingGames: function () {
         return withStore('readonly', function (store) {
           return store.count();
+        });
+      },
+
+      countUploadableGames: function () {
+        return withStore('readonly', function (store) {
+          return store.getAll();
+        }).then(function (items) {
+          if (!Array.isArray(items)) return 0;
+          return items.filter(function (g) { return g.status !== 'failed'; }).length;
         });
       },
     };
@@ -137,7 +189,10 @@
     createIndexedDbStore: createIndexedDbStore,
     savePendingGame: function (game) { return defaultStore.savePendingGame(game); },
     getPendingGames: function () { return defaultStore.getPendingGames(); },
+    getUploadableGames: function () { return defaultStore.getUploadableGames(); },
+    markPendingGameFailed: function (uuid, err) { return defaultStore.markPendingGameFailed(uuid, err); },
     removePendingGame: function (uuid) { return defaultStore.removePendingGame(uuid); },
     countPendingGames: function () { return defaultStore.countPendingGames(); },
+    countUploadableGames: function () { return defaultStore.countUploadableGames(); },
   };
 }));

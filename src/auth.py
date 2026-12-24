@@ -1,10 +1,18 @@
 from urllib.parse import urlsplit
-from flask import Blueprint, render_template, redirect, url_for, request, flash
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask_login import login_user, logout_user, login_required, current_user
 from sqlalchemy.exc import IntegrityError
-from models import db, User
+from extensions import db, limiter
+from models import User
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def _auth_rate_limit():
+    # NOTE: With the default in-memory storage backend (memory://), each Gunicorn
+    # worker process tracks its own independent counters. Effective aggregate throughput
+    # scales with worker count unless RATELIMIT_STORAGE_URI points to a shared store (e.g. Redis).
+    return current_app.config.get('AUTH_RATE_LIMIT', '10 per minute')
 
 
 def is_safe_redirect_url(target):
@@ -22,6 +30,7 @@ def is_safe_redirect_url(target):
 
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
+@limiter.limit(_auth_rate_limit, methods=['POST'])
 def register():
     if current_user.is_authenticated:
         return redirect(url_for('game.dashboard'))
@@ -72,6 +81,7 @@ def register():
 
 
 @auth_bp.route('/login', methods=['GET', 'POST'])
+@limiter.limit(_auth_rate_limit, methods=['POST'])
 def login():
     if current_user.is_authenticated:
         return redirect(url_for('game.dashboard'))
