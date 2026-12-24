@@ -136,3 +136,45 @@ def test_save_rejects_invalid_client_uuid(app, client):
         headers={'X-CSRFToken': csrf},
     )
     assert resp.status_code == 400
+
+
+def test_assetlinks_requires_config_and_formats_fingerprints(client, monkeypatch):
+    monkeypatch.delenv('ANDROID_PACKAGE_NAME', raising=False)
+    monkeypatch.delenv('ANDROID_SHA256_FINGERPRINTS', raising=False)
+
+    unconf = client.get('/.well-known/assetlinks.json')
+    assert unconf.status_code == 404
+
+    fp1_lower = '14:6d:e9:83:c5:73:06:50:d8:ee:b9:95:2f:34:fc:64:16:a0:83:42:e6:1d:be:a8:8a:04:96:b2:3f:cf:44:e5'
+    fp2_raw = 'aa' * 32
+    monkeypatch.setenv('ANDROID_PACKAGE_NAME', 'com.mychess.twa')
+    monkeypatch.setenv('ANDROID_SHA256_FINGERPRINTS', f'{fp1_lower}, {fp2_raw}')
+
+    resp = client.get('/.well-known/assetlinks.json')
+    assert resp.status_code == 200
+    assert resp.mimetype == 'application/json'
+    data = resp.get_json()
+    assert isinstance(data, list)
+    assert len(data) == 1
+    assert data[0]['relation'] == ['delegate_permission/common.handle_all_urls']
+    assert data[0]['target']['namespace'] == 'android_app'
+    assert data[0]['target']['package_name'] == 'com.mychess.twa'
+    assert data[0]['target']['sha256_cert_fingerprints'] == [
+        fp1_lower.upper(),
+        ':'.join(['AA'] * 32),
+    ]
+
+    monkeypatch.setenv('ANDROID_SHA256_FINGERPRINTS', 'invalid-fp')
+    bad = client.get('/.well-known/assetlinks.json')
+    assert bad.status_code == 500
+    assert 'error' in bad.get_json()
+
+
+def test_gitignore_excludes_signing_keys_and_sw_excludes_well_known(client):
+    gitignore = (SRC_DIR.parent / '.gitignore').read_text(encoding='utf-8')
+    for pattern in ('*.keystore', '*.jks', '*.apk', '*.aab'):
+        assert pattern in gitignore
+
+    sw_text = client.get('/sw.js').get_data(as_text=True)
+    assert '/.well-known/' in sw_text
+

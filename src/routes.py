@@ -1,4 +1,6 @@
-from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, send_from_directory, url_for
+import os
+import re
+from flask import Blueprint, abort, current_app, jsonify, make_response, redirect, render_template, request, send_from_directory, url_for
 from flask_login import current_user, login_required
 from models import Game
 from rating import BOT_RATINGS
@@ -6,6 +8,16 @@ from rating import BOT_RATINGS
 game_bp = Blueprint('game', __name__)
 
 VALID_BOT_IDS = set(BOT_RATINGS.keys())
+_SHA256_RE = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){31}$')
+
+
+def _normalize_sha256_fingerprint(raw: str) -> str:
+    cleaned = raw.strip().upper()
+    if re.fullmatch(r'[0-9A-F]{64}', cleaned):
+        cleaned = ':'.join(cleaned[i:i + 2] for i in range(0, 64, 2))
+    if not _SHA256_RE.fullmatch(cleaned):
+        raise ValueError(f'Invalid SHA-256 certificate fingerprint: {raw!r}')
+    return cleaned
 
 
 @game_bp.route('/')
@@ -87,4 +99,40 @@ def web_manifest():
         mimetype='application/manifest+json',
     )
     resp.headers['Cache-Control'] = 'public, max-age=3600'
+    return resp
+
+
+@game_bp.route('/.well-known/assetlinks.json')
+def assetlinks():
+    package_name = os.environ.get('ANDROID_PACKAGE_NAME', '').strip()
+    raw_fps = os.environ.get('ANDROID_SHA256_FINGERPRINTS', '').strip()
+    if not package_name or not raw_fps:
+        return jsonify({
+            'error': 'Digital Asset Links not configured. Set ANDROID_PACKAGE_NAME and ANDROID_SHA256_FINGERPRINTS.'
+        }), 404
+
+    try:
+        fingerprints = [
+            _normalize_sha256_fingerprint(part)
+            for part in raw_fps.split(',')
+            if part.strip()
+        ]
+    except ValueError as err:
+        return jsonify({'error': str(err)}), 500
+
+    if not fingerprints:
+        return jsonify({'error': 'ANDROID_SHA256_FINGERPRINTS is empty.'}), 404
+
+    payload = [
+        {
+            'relation': ['delegate_permission/common.handle_all_urls'],
+            'target': {
+                'namespace': 'android_app',
+                'package_name': package_name,
+                'sha256_cert_fingerprints': fingerprints,
+            },
+        }
+    ]
+    resp = jsonify(payload)
+    resp.headers['Cache-Control'] = 'public, max-age=300'
     return resp
