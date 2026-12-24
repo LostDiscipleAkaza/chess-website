@@ -56,10 +56,17 @@ def test_api_review_returns_502_on_engine_failure_and_400_on_bad_pgn(client, mon
 
     bad_pgn = client.post(
         '/api/review',
-        json={'pgn': '1. invalidmove ???'},
+        json={'pgn': '1. Ke4'},
         headers={'X-CSRFToken': csrf},
     )
     assert bad_pgn.status_code == 400
+
+    empty_pgn = client.post(
+        '/api/review',
+        json={'pgn': 'not-a-move z9'},
+        headers={'X-CSRFToken': csrf},
+    )
+    assert empty_pgn.status_code == 400
 
     fail_resp = client.post(
         '/api/review',

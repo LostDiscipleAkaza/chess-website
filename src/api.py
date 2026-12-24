@@ -64,7 +64,7 @@ def review_game():
 
     try:
         game = chess.pgn.read_game(io.StringIO(pgn_str))
-        if game is None or game.errors:
+        if game is None or game.errors or not any(game.mainline_moves()):
             return jsonify({'error': 'invalid PGN'}), 400
     except Exception as e:
         return jsonify({'error': str(e)}), 400
@@ -157,7 +157,11 @@ def save_game():
     if not isinstance(pgn_str, str) or not pgn_str.strip():
         return jsonify({'error': 'pgn is required'}), 400
     parsed_game = chess.pgn.read_game(io.StringIO(pgn_str))
-    if parsed_game is None or parsed_game.errors:
+    if (
+        parsed_game is None
+        or parsed_game.errors
+        or (not any(parsed_game.mainline_moves()) and parsed_game.headers.get('Result') not in ('1-0', '0-1', '1/2-1/2'))
+    ):
         return jsonify({'error': 'Invalid PGN'}), 400
     if mode not in ('bot', 'pass_and_play'):
         return jsonify({'error': 'Invalid mode'}), 400
