@@ -2,11 +2,11 @@ import pytest
 from extensions import db
 from models import Game, User
 from rating import get_bot_rating
-from conftest import create_user, get_csrf_token, login_as
+from conftest import create_user, get_api_csrf_token, login_as
 
 
 def _save_game(client, payload):
-    csrf = get_csrf_token(client, '/play')
+    csrf = get_api_csrf_token(client)
     return client.post(
         '/api/save',
         json=payload,

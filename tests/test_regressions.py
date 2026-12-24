@@ -1,10 +1,10 @@
-from conftest import create_user, get_csrf_token, login_as
+from conftest import create_user, get_api_csrf_token, get_csrf_token, login_as
 
 
 def test_save_validates_pgn_syntax_and_accepts_zero_move_resign(app, client):
     create_user(app)
     login_as(client)
-    csrf = get_csrf_token(client, '/play')
+    csrf = get_api_csrf_token(client)
 
     bad = client.post(
         '/api/save',

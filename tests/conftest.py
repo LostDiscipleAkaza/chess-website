@@ -43,9 +43,19 @@ def extract_csrf_token(html_bytes):
 
 
 def get_csrf_token(client, path='/login'):
+    if path == '/api/session':
+        resp = client.get('/api/session')
+        assert resp.status_code == 200
+        return resp.get_json()['csrf_token']
     resp = client.get(path)
     assert resp.status_code == 200
     return extract_csrf_token(resp.data)
+
+
+def get_api_csrf_token(client):
+    resp = client.get('/api/session')
+    assert resp.status_code == 200
+    return resp.get_json()['csrf_token']
 
 
 def create_user(app, username='alice', email='alice@example.com', password='password123', rating=1200):

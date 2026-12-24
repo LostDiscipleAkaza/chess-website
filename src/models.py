@@ -41,12 +41,14 @@ class Game(db.Model):
 
     id             = db.Column(db.Integer, primary_key=True)
     token          = db.Column(db.String(16), unique=True, nullable=False, default=lambda: secrets.token_urlsafe(8))
+    client_uuid    = db.Column(db.String(36), unique=True, nullable=True, index=True)
     user_id        = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     pgn            = db.Column(db.Text, nullable=False)
     result         = db.Column(db.String(10))
     mode           = db.Column(db.String(20))
     bot_name       = db.Column(db.String(50))
     player_color   = db.Column(db.String(10))
+    is_rated       = db.Column(db.Boolean, nullable=False, default=True)
     white_accuracy = db.Column(db.Float, nullable=True)
     black_accuracy = db.Column(db.Float, nullable=True)
     played_at      = db.Column(db.DateTime, default=_utcnow)
@@ -55,11 +57,13 @@ class Game(db.Model):
         return {
             'id':             self.id,
             'token':          self.token,
+            'client_uuid':    self.client_uuid,
             'pgn':            self.pgn,
             'result':         self.result,
             'mode':           self.mode,
             'bot_name':       self.bot_name,
             'player_color':   self.player_color,
+            'is_rated':       bool(self.is_rated),
             'white_accuracy': self.white_accuracy,
             'black_accuracy': self.black_accuracy,
             'played_at':      self.played_at.isoformat(),
