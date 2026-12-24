@@ -282,6 +282,7 @@
     if (gameEnded)         return false;
     if (chess.game_over()) return false;
     if (botThinking)       return false;
+    if (boardAnimating)    return false;
     if (MODE === 'bot' && !botConfig) return false;
     return chess.turn() === activeColor();
   }
