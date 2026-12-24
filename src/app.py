@@ -1,7 +1,11 @@
+import mimetypes
 import os
 from flask import Flask, jsonify, redirect, request, url_for
 from flask_wtf.csrf import CSRFError
 from extensions import csrf, db, login_manager
+
+mimetypes.add_type('application/wasm', '.wasm')
+mimetypes.add_type('application/javascript', '.js')
 
 
 def _is_production(test_config=None):

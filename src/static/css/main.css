@@ -437,6 +437,48 @@ a:hover { color: var(--accent2); }
   margin: -.5rem 0 1.25rem;
 }
 
+/* ── Footer & Review Progress Bar ──────────────────────────── */
+body {
+  display: flex;
+  flex-direction: column;
+}
+.main-content {
+  flex: 1;
+  width: 100%;
+}
+.site-footer {
+  border-top: 1px solid var(--border);
+  background: #161512;
+  color: var(--muted);
+  font-size: .78rem;
+  text-align: center;
+  padding: .85rem 1.5rem;
+}
+.review-progress {
+  appearance: none;
+  border: 0 solid;
+  border-radius: 999px;
+  overflow: clip;
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: .65rem;
+  background: var(--surface2);
+}
+.review-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.review-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 999px;
+  transition: inline-size 0.2s ease;
+}
+.review-progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 999px;
+  transition: inline-size 0.2s ease;
+}
+
 .pagination {
   display: flex;
   gap: 1rem;

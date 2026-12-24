@@ -1,0 +1,5 @@
+Stockfish.js (lite single-threaded WASM build)
+Pinned npm package: stockfish@19.0.2
+License: GNU General Public License v3.0 (GPL-3.0) — see Copying.txt in this directory.
+Source repository: https://github.com/nmrugg/stockfish.js
+Upstream Stockfish engine: https://github.com/official-stockfish/Stockfish

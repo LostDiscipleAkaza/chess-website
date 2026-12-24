@@ -38,6 +38,14 @@
   {% block content %}{% endblock %}
 </main>
 
+<footer class="site-footer">
+  <span>
+    Chess engine: Stockfish.js 19.0.2
+    (<a href="{{ url_for('static', filename='vendor/stockfish/Copying.txt') }}">GPL-3.0 License</a>,
+    <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener noreferrer">Source</a>)
+  </span>
+</footer>
+
 {% block scripts %}{% endblock %}
 </body>
 </html>

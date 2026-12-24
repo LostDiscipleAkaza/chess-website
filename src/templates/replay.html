@@ -206,7 +206,8 @@
       <div class="panel-head">Accuracy</div>
       <div class="accuracy-section" id="accuracy-section">
         <div class="review-loader" id="acc-loader">
-          Click "Analyse Game" to review
+          <span id="acc-status" role="status" aria-live="polite">Click "Analyse Game" to review</span>
+          <progress id="review-progress" class="review-progress" value="0" max="100" hidden aria-labelledby="acc-status"></progress>
         </div>
         <div id="acc-content" style="display:none">
           <div class="acc-row">
@@ -273,12 +274,16 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
+<script src="{{ url_for('static', filename='js/bots-config.js') }}"></script>
+<script src="{{ url_for('static', filename='js/stockfish-client.js') }}"></script>
+<script src="{{ url_for('static', filename='js/game-review.js') }}"></script>
 <script>
-const PGN          = {{ game.pgn | tojson }};
-const PLAYER_COLOR = {{ (game.player_color or 'white') | tojson }};
-const GAME_RESULT  = {{ (game.result or '') | tojson }};
-const GAME_BOT     = {{ (game.bot_name or '') | tojson }};
-const GAME_MODE    = {{ (game.mode or '') | tojson }};
+const PGN                  = {{ game.pgn | tojson }};
+const PLAYER_COLOR         = {{ (game.player_color or 'white') | tojson }};
+const GAME_RESULT          = {{ (game.result or '') | tojson }};
+const GAME_BOT             = {{ (game.bot_name or '') | tojson }};
+const GAME_MODE            = {{ (game.mode or '') | tojson }};
+const STOCKFISH_WORKER_URL = {{ url_for('static', filename='vendor/stockfish/stockfish-19-lite-single.js') | tojson }};
 const WIKI = {
   wK:'4/42/Chess_klt45.svg', wQ:'1/15/Chess_qlt45.svg',
   wR:'7/72/Chess_rlt45.svg', wB:'b/b1/Chess_blt45.svg',
@@ -342,40 +347,38 @@ function updateMoveIndicator() {
 
 function updateEvalBar() {
   if (!reviewData || cursor === 0) {
-    setEvalBar(0);
+    setEvalBar({ type: 'cp', value: 0 });
     return;
   }
   const moveIdx = cursor - 1;
   const m = reviewData.moves[moveIdx];
   if (!m) return;
-  const cp = m.eval_after;
-  setEvalBar(cp);
+  setEvalBar(m.eval_after);
 }
 
-function setEvalBar(cp) {
+function setEvalBar(whiteScore) {
   const bar   = document.getElementById('eval-bar');
   const top   = document.getElementById('eval-top');
   const bot   = document.getElementById('eval-bot');
 
-  if (cp === null || cp === undefined) {
+  if (!whiteScore) {
     bar.style.height = '50%';
     top.textContent  = '';
     bot.textContent  = '';
     return;
   }
 
-  const clamped = Math.max(-1000, Math.min(1000, cp));
-  const pct     = 50 + (clamped / 1000) * 45;
+  const pct = GameReview.evalToBarPercent(whiteScore);
   bar.style.height = pct + '%';
 
-  const display = cp >= 0
-    ? '+' + (cp / 100).toFixed(1)
-    : (cp / 100).toFixed(1);
+  const display = GameReview.formatEvalText(whiteScore);
+  const whiteAdvantage = whiteScore.type === 'mate'
+    ? whiteScore.winner === 'w'
+    : whiteScore.value >= 0;
 
-  if (cp >= 0) {
+  if (whiteAdvantage) {
     top.textContent = '';
     bot.textContent = display;
-    document.getElementById('eval-top').style.color = 'var(--muted)';
   } else {
     top.textContent = display;
     bot.textContent = '';
@@ -441,73 +444,79 @@ function renderMoveList(withClassifications) {
 renderMoveList(false);
 
 // ── Analysis ──────────────────────────────────────────────────
-function getCsrfToken() {
-  const meta = document.querySelector('meta[name="csrf-token"]');
-  return meta ? meta.getAttribute('content') : '';
-}
+let activeReviewClient = null;
+
+window.addEventListener('beforeunload', () => {
+  if (activeReviewClient) {
+    activeReviewClient.terminate();
+    activeReviewClient = null;
+  }
+});
 
 function analyseGame() {
   const btn = document.getElementById('analyse-btn');
+  const statusEl = document.getElementById('acc-status');
+  const progressEl = document.getElementById('review-progress');
+
+  if (!fullHistory.length) {
+    statusEl.textContent = 'No moves to analyse.';
+    return;
+  }
+
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>Analysing...';
+  btn.textContent = 'Analysing...';
 
-  document.getElementById('acc-loader').innerHTML =
-    '<span class="spinner"></span>Running Stockfish on all positions...';
+  const totalPositions = fullHistory.length + 1;
+  progressEl.hidden = false;
+  progressEl.max = totalPositions;
+  progressEl.value = 0;
+  statusEl.textContent = `Starting Stockfish (0 / ${totalPositions})...`;
 
-  fetch('/api/review', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRFToken': getCsrfToken(),
-    },
-    body: JSON.stringify({
-    pgn:          PGN,
-    player_color: PLAYER_COLOR,
-    result:       GAME_RESULT,
-    bot_id:       GAME_BOT,
-    mode:         GAME_MODE,
-}),
-  })
-  .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok, status: r.status, data })))
-  .then(({ ok, status, data }) => {
-    if (!ok || data.error) {
-      document.getElementById('acc-loader').textContent = 'Error: ' + (data.error || ('HTTP ' + status));
+  if (activeReviewClient) {
+    activeReviewClient.terminate();
+  }
+  const client = new ChessEngine.StockfishClient(STOCKFISH_WORKER_URL);
+  activeReviewClient = client;
+
+  client.newGame()
+    .then(() => GameReview.analyseGameMoves(fullHistory, Chess, client, (done, total) => {
+      progressEl.max = total;
+      progressEl.value = done;
+      statusEl.textContent = `Analysing position ${done} of ${total}...`;
+    }))
+    .then(data => {
+      reviewData = data;
+
+      document.getElementById('acc-loader').style.display = 'none';
+      document.getElementById('acc-content').style.display = 'block';
+
+      const wa = typeof data.white.accuracy === 'number' ? data.white.accuracy : 0;
+      const ba = typeof data.black.accuracy === 'number' ? data.black.accuracy : 0;
+
+      document.getElementById('white-acc').textContent = wa.toFixed(1) + '%';
+      document.getElementById('black-acc').textContent = ba.toFixed(1) + '%';
+      document.getElementById('white-acc-bar').style.width = wa + '%';
+      document.getElementById('black-acc-bar').style.width = ba + '%';
+
+      showClassGrid(data.white, data.black);
+      renderMoveList(true);
+      updateEvalBar();
+      updateMoveHighlight();
+
+      btn.textContent = 'Analysis Complete';
+    })
+    .catch(err => {
+      progressEl.hidden = true;
+      statusEl.textContent = 'Analysis error: ' + (err && err.message ? err.message : 'Failed');
       btn.disabled = false;
       btn.textContent = 'Retry Analysis';
-      return;
-    }
-
-    reviewData = data;
-
-    // Show accuracy
-    document.getElementById('acc-loader').style.display = 'none';
-    document.getElementById('acc-content').style.display = 'block';
-
-    const wa = data.white.accuracy || 0;
-    const ba = data.black.accuracy || 0;
-
-    document.getElementById('white-acc').textContent = wa.toFixed(1) + '%';
-    document.getElementById('black-acc').textContent = ba.toFixed(1) + '%';
-    document.getElementById('white-acc-bar').style.width = wa + '%';
-    document.getElementById('black-acc-bar').style.width = ba + '%';
-
-    // Show classification grid
-    showClassGrid(data.white, data.black);
-
-    // Re-render move list with symbols
-    renderMoveList(true);
-
-    // Update eval bar for current position
-    updateEvalBar();
-    updateMoveHighlight();
-
-    btn.textContent = 'Analysis Complete';
-  })
-  .catch(err => {
-    document.getElementById('acc-loader').textContent = 'Failed: ' + err.message;
-    btn.disabled = false;
-    btn.textContent = 'Retry Analysis';
-  });
+    })
+    .finally(() => {
+      client.terminate();
+      if (activeReviewClient === client) {
+        activeReviewClient = null;
+      }
+    });
 }
 
 function showClassGrid(white, black) {

@@ -231,6 +231,7 @@
        style="{{ 'display:none' if mode == 'pass_and_play' }}">
     <div class="bot-initial-sm" id="bot-avatar">?</div>
     <div class="bot-name" id="bot-name">{{ bot or 'Bot' }}</div>
+    <span class="bot-elo" id="bot-elo-label"></span>
   </div>
 
   <div class="chat-strip" id="chat-strip"
@@ -341,23 +342,31 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
+<script src="{{ url_for('static', filename='js/bots-config.js') }}"></script>
+<script src="{{ url_for('static', filename='js/game-review.js') }}"></script>
+<script src="{{ url_for('static', filename='js/stockfish-client.js') }}"></script>
+<script src="{{ url_for('static', filename='js/bot-dialogue.js') }}"></script>
 <script>
   const MODE             = {{ mode | tojson }};
   const BOT_ID           = {{ (bot or '') | tojson }};
   const MY_COLOR         = {{ color | tojson }};
   const IS_AUTHENTICATED = {{ current_user.is_authenticated | tojson }};
   const LOGIN_URL        = {{ url_for('auth.login', next=request.full_path.rstrip('?') if request.query_string else request.path) | tojson }};
+  const STOCKFISH_WORKER_URL = {{ url_for('static', filename='vendor/stockfish/stockfish-19-lite-single.js') | tojson }};
 
   const chess    = new Chess();
   const moveList = document.getElementById('move-list');
+  const botConfig = (MODE === 'bot' && BOT_ID && window.ChessBots) ? ChessBots.getBotById(BOT_ID) : null;
+  const engineClient = (MODE === 'bot') ? new ChessEngine.StockfishClient(STOCKFISH_WORKER_URL) : null;
 
   var ppTurn         = 'white';
   var selectedSquare = null;
   var prevSelectedBeforePointerDown = null;
   var botThinking    = false;
   var gameEnded      = false;
-  var prevFen        = null;
   var isDragging     = false;
+  var lastEvalWhite  = { type: 'cp', value: 20 };
+  var lastPlayerTurnMeta = { fenBefore: null, playerColor: null };
 
   function getCsrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -390,32 +399,18 @@
   }
 
   // ── Dialogue system ──────────────────────────────────────────
-  // Every line across every category is shown AT MOST ONCE per game.
-  // Once a category's lines are exhausted, that category goes silent
-  // for the rest of the game (no repeats, no wraparound).
-  // Greeting plays first (one line every 3s). Default story lines play
-  // every 4 bot moves (move 0, 4, 8, 12...). Check/capture/promotion/
-  // blunder interrupt with their own unused line when triggered.
-  // Victory/defeat play all remaining unused lines on game end.
-
-  var botDialogue   = null;   // raw JSON from /api/bot_dialogue
-  var greetingIdx   = 0;
-  var defaultIdx    = 0;
-  var eventIdx      = { check: 0, capture: 0, promotion: 0, blunder: 0 };
-  var greetingDone  = false;
-  var botMoveCount  = 0;      // counts bot moves only
-  var nextDefaultAt = 0;      // next bot-move-count at which default fires
-  var DEFAULT_GAP   = 4;      // moves between default lines
+  var dialogueSeq = null;
+  var greetingTimer = null;
 
   function loadBotDialogue() {
     if (!BOT_ID) return;
-    fetch('/api/bot_dialogue/' + encodeURIComponent(BOT_ID))
+    fetch('/static/bots/' + encodeURIComponent(BOT_ID) + '.json')
       .then(function(r) {
-        if (!r.ok) throw new Error('Failed to load dialogue');
+        if (!r.ok) throw new Error('Failed to load bot dialogue (HTTP ' + r.status + ')');
         return r.json();
       })
       .then(function(data) {
-        botDialogue = data;
+        dialogueSeq = new BotDialogue.DialogueSequencer(data);
         showNextGreeting();
       })
       .catch(function(err) {
@@ -424,52 +419,19 @@
   }
 
   function showNextGreeting() {
-    if (!botDialogue) return;
-    var lines = botDialogue.greeting || [];
-    if (greetingIdx < lines.length) {
-      addChat(lines[greetingIdx]);
-      greetingIdx++;
-      if (greetingIdx < lines.length) {
-        setTimeout(showNextGreeting, 3000);
-      } else {
-        greetingDone = true;
-      }
-    } else {
-      greetingDone = true;
+    if (!dialogueSeq || gameEnded) return;
+    var step = dialogueSeq.nextGreetingLine();
+    if (step.line !== null) {
+      addChat(step.line);
+    }
+    if (step.hasMore) {
+      greetingTimer = setTimeout(showNextGreeting, 3000);
     }
   }
 
-  // Returns true if a line was shown, false if that category is exhausted.
-  function showEventDialogue(event) {
-    if (!botDialogue) return false;
-    var lines = botDialogue[event] || [];
-    var idx = eventIdx[event];
-    if (idx >= lines.length) return false;  // exhausted — stay silent
-    addChat(lines[idx]);
-    eventIdx[event] = idx + 1;
-    return true;
-  }
-
-  // Called once per bot move (counter already advanced by caller). Fires a
-  // default story line only at the scheduled gap, and only if lines remain.
-  function maybeShowDefaultLine() {
-    if (!botDialogue || !greetingDone) return;
-
-    var lines = botDialogue.default || [];
-    if (defaultIdx >= lines.length) return;  // exhausted — stay silent forever
-    if (botMoveCount < nextDefaultAt) return;
-
-    addChat(lines[defaultIdx]);
-    defaultIdx++;
-    nextDefaultAt = botMoveCount + DEFAULT_GAP;
-  }
-
   function showEndDialogue(botWon) {
-    if (!botDialogue) return;
-    var key = botWon ? 'victory' : 'defeat';
-    var lines = botDialogue[key] || [];
-    // Show all lines, 2s apart (these are dedicated end-of-game lines,
-    // separate pool from default/event lines, so no exhaustion check needed).
+    if (!dialogueSeq) return;
+    var lines = dialogueSeq.getEndLines(botWon);
     lines.forEach(function(line, i) {
       setTimeout(function() { addChat(line); }, i * 2000);
     });
@@ -543,7 +505,7 @@
       return true;
     }
 
-    prevFen = chess.fen();
+    var fenBeforePlayerMove = chess.fen();
     var move = chess.move({ from: from, to: to, promotion: promo || 'q' });
     if (!move) return false;
 
@@ -558,8 +520,9 @@
     if (!chess.game_over()) {
       if (MODE === 'bot') {
         botThinking = true;
+        lastPlayerTurnMeta = { fenBefore: fenBeforePlayerMove, playerColor: move.color };
         setStatus('Bot is thinking...');
-        setTimeout(function() { fetchBotMove(chess.fen()); }, 300);
+        setTimeout(function() { fetchBotMove(chess.fen()); }, 150);
       } else {
         ppTurn = (ppTurn === 'white') ? 'black' : 'white';
         setStatus(ppTurn.charAt(0).toUpperCase() + ppTurn.slice(1) + "'s turn");
@@ -634,7 +597,7 @@
   resizeBoard();
   window.addEventListener('resize', resizeBoard);
 
-  // ── Bot API ──────────────────────────────────────────────────
+  // ── Browser Stockfish Engine ──────────────────────────────────
   var retryBotBtn = document.getElementById('btn-retry-bot');
   retryBotBtn.onclick = function() {
     if (gameEnded || chess.game_over() || botThinking) return;
@@ -646,62 +609,105 @@
 
   function fetchBotMove(fen) {
     retryBotBtn.style.display = 'none';
-    fetch('/api/move', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRFToken': getCsrfToken(),
-      },
-      body: JSON.stringify({ fen: fen, bot_id: BOT_ID, prev_fen: prevFen }),
-    })
-    .then(function(r) {
-      return r.json().catch(function() { return {}; }).then(function(d) {
-        return { ok: r.ok, status: r.status, data: d };
-      });
-    })
-    .then(function(res) {
+    if (!engineClient || !botConfig) {
       botThinking = false;
-      if (gameEnded) return;
-      var data = res.data;
-      if (!res.ok || data.error) {
-        setStatus('Engine error: ' + (data.error || ('HTTP ' + res.status)));
-        retryBotBtn.style.display = 'inline-block';
-        return;
-      }
-      var uci  = data.move;
-      var move = chess.move({
-        from:      uci.slice(0, 2),
-        to:        uci.slice(2, 4),
-        promotion: uci.length === 5 ? uci[4] : 'q',
-      });
-      if (move) {
+      setStatus('Engine error: missing bot configuration.');
+      return;
+    }
+
+    var turnBeforeBot = chess.turn();
+    var legalMovesUci = chess.moves({ verbose: true }).map(function(m) {
+      return m.from + m.to + (m.promotion || '');
+    });
+
+    var beforePromise = Promise.resolve(lastEvalWhite);
+    if (!lastEvalWhite && lastPlayerTurnMeta.fenBefore) {
+      beforePromise = engineClient.evaluatePosition(lastPlayerTurnMeta.fenBefore, { depth: 6, movetime: 80 })
+        .then(function(r) {
+          var prevTurn = lastPlayerTurnMeta.fenBefore.split(' ')[1];
+          return GameReview.toWhiteScore(r.rawScore, prevTurn, false);
+        });
+    }
+
+    var scoreBeforePlayerWhite = null;
+
+    beforePromise
+      .then(function(beforeScore) {
+        scoreBeforePlayerWhite = beforeScore;
+        return engineClient.getBotMove(fen, botConfig, legalMovesUci);
+      })
+      .then(function(botRes) {
+        if (gameEnded) return null;
+        if (botRes.rawScore) {
+          return { botRes: botRes, rawAfterPlayer: botRes.rawScore };
+        }
+        return engineClient.evaluatePosition(fen, { depth: 6, movetime: 80 })
+          .then(function(evalRes) {
+            return { botRes: botRes, rawAfterPlayer: evalRes.rawScore };
+          });
+      })
+      .then(function(bundle) {
+        botThinking = false;
+        if (!bundle || gameEnded) return;
+
+        var uci = bundle.botRes.move;
+        var scoreAfterPlayerWhite = GameReview.toWhiteScore(
+          bundle.rawAfterPlayer,
+          turnBeforeBot,
+          chess.in_checkmate()
+        );
+
+        var move = chess.move({
+          from:      uci.slice(0, 2),
+          to:        uci.slice(2, 4),
+          promotion: uci.length === 5 ? uci[4] : undefined,
+        });
+        if (!move) {
+          setStatus('Engine returned an illegal move.');
+          retryBotBtn.style.display = 'inline-block';
+          return;
+        }
+
         board.position(chess.fen());
         appendMove(move.san);
-        // Handle dialogue: event-based interrupts take priority. If no event
-        // fired (or that event's lines are exhausted), fall back to the
-        // scheduled default story line. Bot-move counter always advances.
-        var eventHandled = false;
-        if (data.event && data.event !== 'default' && data.event !== 'greeting') {
-          eventHandled = showEventDialogue(data.event);
+
+        var event = BotDialogue.detectBotEvent({
+          botMove: move,
+          inCheckAfterBotMove: chess.in_check(),
+          playerScoreBeforeWhite: scoreBeforePlayerWhite,
+          playerScoreAfterWhite: scoreAfterPlayerWhite,
+          playerColor: lastPlayerTurnMeta.playerColor,
+        });
+
+        if (dialogueSeq) {
+          var line = dialogueSeq.consumeTurn(event);
+          if (line) addChat(line);
         }
-        botMoveCount++;
-        if (!eventHandled) {
-          maybeShowDefaultLine();
-        }
+
         checkGameOver();
-        if (!chess.game_over()) setStatus('Your turn');
-      } else {
-        setStatus('Engine returned an illegal move.');
-        retryBotBtn.style.display = 'inline-block';
-      }
-    })
-    .catch(function() {
-      botThinking = false;
-      if (!gameEnded) {
-        setStatus('Connection error — try again');
-        retryBotBtn.style.display = 'inline-block';
-      }
-    });
+        if (!chess.game_over()) {
+          setStatus('Your turn');
+          lastEvalWhite = null;
+          var fenAfterBot = chess.fen();
+          var turnAfterBot = chess.turn();
+          engineClient.evaluatePosition(fenAfterBot, { depth: 6, movetime: 80 })
+            .then(function(evalRes) {
+              if (!gameEnded && chess.fen() === fenAfterBot) {
+                lastEvalWhite = GameReview.toWhiteScore(evalRes.rawScore, turnAfterBot, chess.in_checkmate());
+              }
+            })
+            .catch(function(err) {
+              console.warn('Background position eval failed:', err);
+            });
+        }
+      })
+      .catch(function(err) {
+        botThinking = false;
+        if (!gameEnded) {
+          setStatus('Engine error: ' + (err && err.message ? err.message : 'Failed to compute move'));
+          retryBotBtn.style.display = 'inline-block';
+        }
+      });
   }
 
   // ── UI helpers ───────────────────────────────────────────────
@@ -860,8 +866,7 @@
   };
 
   // ── Settings ─────────────────────────────────────────────────
-  // NOTE: Movement style (drag vs click) only applies to USER input.
-  // Bot moves are ALWAYS handled via the /api/move endpoint and are unaffected.
+  // Movement style (drag vs click) applies only to user input.
   var gameSettings = {
     boardTheme: localStorage.getItem('chess_board_theme') || 'classic',
     movementStyle: localStorage.getItem('chess_movement_style') || 'both',
@@ -1037,30 +1042,33 @@
   })();
 
   // ── Start ────────────────────────────────────────────────────
+  window.addEventListener('beforeunload', function() {
+    if (greetingTimer) clearTimeout(greetingTimer);
+    if (engineClient) engineClient.terminate();
+  });
+
   if (MODE === 'bot' && BOT_ID) {
-    fetch('/api/bots')
-      .then(function(r) {
-        if (!r.ok) throw new Error('Failed to load bots');
-        return r.json();
-      })
-      .then(function(bots) {
-        var bot = bots.find(function(b) { return b.id === BOT_ID; });
-        if (bot) {
-          document.getElementById('bot-avatar').textContent = bot.name.charAt(0);
-          document.getElementById('bot-name').textContent   = bot.name;
-        }
-      })
-      .catch(function(err) {
-        console.warn('Could not load bot metadata:', err);
-      });
-    loadBotDialogue();
-    if (MY_COLOR === 'black') {
-      botThinking = true;
-      setStatus('Bot is thinking...');
-      setTimeout(function() { fetchBotMove(chess.fen()); }, 500);
-    } else {
-      setStatus('Your turn');
+    if (botConfig) {
+      document.getElementById('bot-avatar').textContent    = botConfig.name.charAt(0);
+      document.getElementById('bot-name').textContent      = botConfig.name;
+      document.getElementById('bot-elo-label').textContent = ChessBots.formatApproxElo(botConfig);
     }
+    loadBotDialogue();
+    engineClient.newGame().then(function() {
+      if (MY_COLOR === 'black' && !gameEnded) {
+        botThinking = true;
+        setStatus('Bot is thinking...');
+        fetchBotMove(chess.fen());
+      } else if (!gameEnded) {
+        setStatus('Your turn');
+      }
+    }).catch(function(err) {
+      botThinking = false;
+      setStatus('Engine error: ' + (err && err.message ? err.message : 'Could not start Stockfish'));
+      if (MY_COLOR === 'black') {
+        retryBotBtn.style.display = 'inline-block';
+      }
+    });
   } else {
     setStatus("White's turn");
   }

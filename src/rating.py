@@ -1,6 +1,6 @@
 """
 rating.py
-Elo rating system + playing style analysis.
+Elo rating system.
 """
 
 from extensions import db
@@ -82,51 +82,3 @@ def update_player_rating(user, result, mode, bot_id=None,
         db.session.commit()
 
     return new_rating, rating_change
-
-
-def classify_move(cp_loss):
-    """Classify a move based on centipawn loss."""
-    if cp_loss is None:
-        return 'book', 'B', '#8b8b8b'
-    if cp_loss <= 0:
-        return 'best', '★', '#1bada6'
-    elif cp_loss <= 10:
-        return 'excellent', '✓', '#96bc4b'
-    elif cp_loss <= 25:
-        return 'good', '●', '#96bc4b'
-    elif cp_loss <= 50:
-        return 'inaccuracy', '?!', '#f0c15f'
-    elif cp_loss <= 100:
-        return 'mistake', '?', '#e87b2e'
-    else:
-        return 'blunder', '??', '#ca3431'
-
-
-def build_style_profile(move_classifications, total_moves):
-    """Build a playing style profile from move classifications."""
-    counts = {
-        'best': 0, 'excellent': 0, 'good': 0,
-        'inaccuracy': 0, 'mistake': 0, 'blunder': 0
-    }
-    for cls, _, _ in move_classifications:
-        if cls in counts:
-            counts[cls] += 1
-
-    if total_moves == 0:
-        return {}
-
-    accuracy = round(
-        100 * (counts['best'] * 1.0 + counts['excellent'] * 0.9 +
-               counts['good'] * 0.75 + counts['inaccuracy'] * 0.5) / total_moves,
-        1
-    )
-
-    return {
-        'accuracy': accuracy,
-        'best': counts['best'],
-        'excellent': counts['excellent'],
-        'good': counts['good'],
-        'inaccuracy': counts['inaccuracy'],
-        'mistake': counts['mistake'],
-        'blunder': counts['blunder'],
-    }

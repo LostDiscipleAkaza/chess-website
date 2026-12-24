@@ -1,11 +1,11 @@
 from flask import Blueprint, abort, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from dialogue import BOTS_MANIFEST
 from models import Game
+from rating import BOT_RATINGS
 
 game_bp = Blueprint('game', __name__)
 
-VALID_BOT_IDS = {bot['id'] for bot in BOTS_MANIFEST}
+VALID_BOT_IDS = set(BOT_RATINGS.keys())
 
 
 @game_bp.route('/')

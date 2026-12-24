@@ -1,0 +1,8 @@
+{
+  "name": "my-chess",
+  "private": true,
+  "description": "Pinned client-side engine dependency metadata for My Chess",
+  "dependencies": {
+    "stockfish": "19.0.2"
+  }
+}

@@ -1,6 +1,5 @@
 flask
 python-chess
-requests
 sqlalchemy>=2.1
 flask-sqlalchemy
 flask-login

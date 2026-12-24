@@ -115,8 +115,6 @@ def test_csrf_required_on_forms_and_json_posts(app, client):
     # JSON POSTs without CSRF token fail with 400 JSON
     for endpoint, payload in [
         ('/api/save', {'pgn': '1. e4 e5 1-0', 'result': '1-0', 'mode': 'pass_and_play'}),
-        ('/api/move', {'fen': 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'}),
-        ('/api/review', {'pgn': '1. e4 e5 *'}),
     ]:
         resp = client.post(endpoint, json=payload)
         assert resp.status_code == 400
