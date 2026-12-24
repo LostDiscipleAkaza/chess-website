@@ -11,7 +11,7 @@ def test_user_cannot_access_other_users_games(app, client):
     save_resp = client.post(
         '/api/save',
         json={
-            'pgn': '1. e4 e5 2. Nf3 Nc6 1-0',
+            'pgn': '1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0',
             'result': '1-0',
             'mode': 'bot',
             'bot_name': 'recruit',

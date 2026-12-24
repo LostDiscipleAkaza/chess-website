@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const STATIC_CACHE = 'my-chess-static-' + CACHE_VERSION;
 
 const PRECACHE_URLS = [
@@ -25,6 +25,7 @@ const PRECACHE_URLS = [
   '/static/js/game-review.js',
   '/static/js/offline-store.js',
   '/static/js/pwa-sync.js',
+  '/static/js/play-page.js',
   '/static/img/pieces/wK.svg',
   '/static/img/pieces/wQ.svg',
   '/static/img/pieces/wR.svg',

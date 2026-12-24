@@ -204,11 +204,11 @@
     <div id="replay-board"></div>
 
     <div class="replay-nav">
-      <button type="button" onclick="goTo(0)" aria-label="First move">&laquo;</button>
-      <button type="button" onclick="step(-1)" aria-label="Previous move">&lsaquo;</button>
+      <button id="nav-first" type="button" aria-label="First move">&laquo;</button>
+      <button id="nav-prev" type="button" aria-label="Previous move">&lsaquo;</button>
       <span class="move-indicator" id="move-indicator">Start</span>
-      <button type="button" onclick="step(1)" aria-label="Next move">&rsaquo;</button>
-      <button type="button" onclick="goTo(positions.length-1)" aria-label="Last move">&raquo;</button>
+      <button id="nav-next" type="button" aria-label="Next move">&rsaquo;</button>
+      <button id="nav-last" type="button" aria-label="Last move">&raquo;</button>
     </div>
 
     <!-- Move classification highlight -->
@@ -269,7 +269,7 @@
     <!-- Analyse button -->
     <div class="panel-box">
       <div class="review-btn-wrap">
-        <button id="analyse-btn" onclick="analyseGame()"
+        <button id="analyse-btn" type="button"
           class="btn btn-primary btn-full">
           Analyse Game
         </button>
@@ -294,284 +294,13 @@
 <script src="{{ url_for('static', filename='js/bots-config.js') }}"></script>
 <script src="{{ url_for('static', filename='js/stockfish-client.js') }}"></script>
 <script src="{{ url_for('static', filename='js/game-review.js') }}"></script>
-<script>
-const PGN                  = {{ game.pgn | tojson }};
-const PLAYER_COLOR         = {{ (game.player_color or 'white') | tojson }};
-const GAME_RESULT          = {{ (game.result or '') | tojson }};
-const GAME_BOT             = {{ (game.bot_name or '') | tojson }};
-const GAME_MODE            = {{ (game.mode or '') | tojson }};
-const STOCKFISH_WORKER_URL = {{ url_for('static', filename='vendor/stockfish/stockfish-19-lite-single.js') | tojson }};
-const PIECE_THEME = (p) => '/static/img/pieces/' + p + '.svg';
-
-// Build positions array from PGN
-const chess = new Chess();
-chess.load_pgn(PGN);
-const fullHistory = chess.history({ verbose: true });
-
-const positions = (() => {
-  const c = new Chess();
-  const arr = [{ fen: c.fen(), eval: null }];
-  for (const move of fullHistory) {
-    c.move(move);
-    arr.push({ fen: c.fen(), eval: null });
-  }
-  return arr;
-})();
-
-let cursor = 0;
-let reviewData = null; // populated after analysis
-
-const board = Chessboard('replay-board', {
-  position: positions[0].fen,
-  orientation: PLAYER_COLOR,
-  pieceTheme: PIECE_THEME,
-});
-
-function resizeReplayBoard() {
-  board.resize();
-}
-resizeReplayBoard();
-window.addEventListener('resize', resizeReplayBoard);
-
-// ── Navigation ────────────────────────────────────────────────
-function goTo(idx) {
-  cursor = Math.max(0, Math.min(idx, positions.length - 1));
-  render();
-}
-
-function step(dir) { goTo(cursor + dir); }
-
-function render() {
-  board.position(positions[cursor].fen, false);
-  updateMoveIndicator();
-  updateEvalBar();
-  updateMoveHighlight();
-  highlightActiveMove();
-}
-
-function updateMoveIndicator() {
-  if (cursor === 0) {
-    document.getElementById('move-indicator').textContent = 'Start';
-  } else {
-    const moveIdx = cursor - 1;
-    const moveNum = Math.floor(moveIdx / 2) + 1;
-    const color   = moveIdx % 2 === 0 ? 'W' : 'B';
-    document.getElementById('move-indicator').textContent = `${moveNum}. ${color}`;
-  }
-}
-
-function updateEvalBar() {
-  if (!reviewData || cursor === 0) {
-    setEvalBar({ type: 'cp', value: 0 });
-    return;
-  }
-  const moveIdx = cursor - 1;
-  const m = reviewData.moves[moveIdx];
-  if (!m) return;
-  setEvalBar(m.eval_after);
-}
-
-function setEvalBar(whiteScore) {
-  const bar   = document.getElementById('eval-bar');
-  const top   = document.getElementById('eval-top');
-  const bot   = document.getElementById('eval-bot');
-
-  if (!whiteScore) {
-    bar.style.height = '50%';
-    top.textContent  = '';
-    bot.textContent  = '';
-    return;
-  }
-
-  const pct = GameReview.evalToBarPercent(whiteScore);
-  bar.style.height = pct + '%';
-
-  const display = GameReview.formatEvalText(whiteScore);
-  const whiteAdvantage = whiteScore.type === 'mate'
-    ? whiteScore.winner === 'w'
-    : whiteScore.value >= 0;
-
-  if (whiteAdvantage) {
-    top.textContent = '';
-    bot.textContent = display;
-  } else {
-    top.textContent = display;
-    bot.textContent = '';
-  }
-}
-
-function updateMoveHighlight() {
-  const el = document.getElementById('move-classification');
-  if (!reviewData || cursor === 0) { el.textContent = ''; return; }
-  const m = reviewData.moves[cursor - 1];
-  if (!m) { el.textContent = ''; return; }
-  el.textContent = '';
-  const span = document.createElement('span');
-  span.style.color = m.color_hex;
-  span.style.fontWeight = '700';
-  span.textContent = `${m.symbol} ${m.classification.charAt(0).toUpperCase() + m.classification.slice(1)}`;
-  el.appendChild(span);
-}
-
-function highlightActiveMove() {
-  document.querySelectorAll('.mpair-move').forEach(el => el.classList.remove('active'));
-  if (cursor > 0) {
-    const activeEl = document.querySelector(`[data-move-idx="${cursor-1}"]`);
-    if (activeEl) {
-      activeEl.classList.add('active');
-      activeEl.scrollIntoView({ block: 'nearest' });
-    }
-  }
-}
-
-// ── Move list ─────────────────────────────────────────────────
-function renderMoveList(withClassifications) {
-  const inner = document.getElementById('move-list-inner');
-  let html = '';
-
-  for (let i = 0; i < fullHistory.length; i += 2) {
-    const num  = Math.floor(i / 2) + 1;
-    const wMove = fullHistory[i];
-    const bMove = fullHistory[i + 1];
-
-    const wCls = withClassifications && reviewData
-      ? reviewData.moves[i] : null;
-    const bCls = withClassifications && reviewData && fullHistory[i+1]
-      ? reviewData.moves[i + 1] : null;
-
-    const wSym = wCls ? `<span class="move-cls-sym" style="color:${wCls.color_hex}">${wCls.symbol}</span>` : '';
-    const bSym = bCls ? `<span class="move-cls-sym" style="color:${bCls.color_hex}">${bCls.symbol}</span>` : '';
-
-    html += `<div class="move-pair-row">
-      <span class="mpair-num">${num}.</span>
-      <span class="mpair-move" data-move-idx="${i}"
-        onclick="goTo(${i+1})">${wSym}${wMove ? wMove.san : ''}</span>
-      <span class="mpair-move" data-move-idx="${i+1}"
-        onclick="goTo(${i+2})">${bSym}${bMove ? bMove.san : ''}</span>
-    </div>`;
-  }
-
-  inner.innerHTML = html || '<div style="color:var(--muted);font-size:.78rem;padding:.5rem">No moves</div>';
-  highlightActiveMove();
-}
-
-// Initial move list without classifications
-renderMoveList(false);
-
-// ── Analysis ──────────────────────────────────────────────────
-let activeReviewClient = null;
-
-window.addEventListener('beforeunload', () => {
-  if (activeReviewClient) {
-    activeReviewClient.terminate();
-    activeReviewClient = null;
-  }
-});
-
-function analyseGame() {
-  const btn = document.getElementById('analyse-btn');
-  const statusEl = document.getElementById('acc-status');
-  const progressEl = document.getElementById('review-progress');
-
-  if (!fullHistory.length) {
-    statusEl.textContent = 'No moves to analyse.';
-    return;
-  }
-
-  btn.disabled = true;
-  btn.textContent = 'Analysing...';
-
-  const totalPositions = fullHistory.length + 1;
-  progressEl.hidden = false;
-  progressEl.max = totalPositions;
-  progressEl.value = 0;
-  statusEl.textContent = `Starting Stockfish (0 / ${totalPositions})...`;
-
-  if (activeReviewClient) {
-    activeReviewClient.terminate();
-  }
-  const client = new ChessEngine.StockfishClient(STOCKFISH_WORKER_URL);
-  activeReviewClient = client;
-
-  client.newGame()
-    .then(() => GameReview.analyseGameMoves(fullHistory, Chess, client, (done, total) => {
-      progressEl.max = total;
-      progressEl.value = done;
-      statusEl.textContent = `Analysing position ${done} of ${total}...`;
-    }))
-    .then(data => {
-      reviewData = data;
-
-      document.getElementById('acc-loader').style.display = 'none';
-      document.getElementById('acc-content').style.display = 'block';
-
-      const wa = typeof data.white.accuracy === 'number' ? data.white.accuracy : 0;
-      const ba = typeof data.black.accuracy === 'number' ? data.black.accuracy : 0;
-
-      document.getElementById('white-acc').textContent = wa.toFixed(1) + '%';
-      document.getElementById('black-acc').textContent = ba.toFixed(1) + '%';
-      document.getElementById('white-acc-bar').style.width = wa + '%';
-      document.getElementById('black-acc-bar').style.width = ba + '%';
-
-      showClassGrid(data.white, data.black);
-      renderMoveList(true);
-      updateEvalBar();
-      updateMoveHighlight();
-
-      btn.textContent = 'Analysis Complete';
-    })
-    .catch(err => {
-      progressEl.hidden = true;
-      statusEl.textContent = 'Analysis error: ' + (err && err.message ? err.message : 'Failed');
-      btn.disabled = false;
-      btn.textContent = 'Retry Analysis';
-    })
-    .finally(() => {
-      client.terminate();
-      if (activeReviewClient === client) {
-        activeReviewClient = null;
-      }
-    });
-}
-
-function showClassGrid(white, black) {
-  const panel = document.getElementById('class-panel');
-  const grid  = document.getElementById('class-grid');
-  panel.style.display = 'block';
-
-  const rows = [
-    { key: 'best',        sym: '★',  label: 'Best',        color: '#1bada6' },
-    { key: 'excellent',   sym: '✓',  label: 'Excellent',   color: '#96bc4b' },
-    { key: 'good',        sym: '●',  label: 'Good',        color: '#96bc4b' },
-    { key: 'inaccuracy',  sym: '?!', label: 'Inaccuracy',  color: '#f0c15f' },
-    { key: 'mistake',     sym: '?',  label: 'Mistake',     color: '#e87b2e' },
-    { key: 'blunder',     sym: '??', label: 'Blunder',     color: '#ca3431' },
-  ];
-
-  grid.innerHTML = rows.map(r => `
-    <div class="class-cell">
-      <span class="class-sym" style="color:${r.color}">${r.sym}</span>
-      <div class="class-info">
-        <div class="class-name">${r.label}</div>
-        <div class="class-counts">
-          <span class="class-w">${white[r.key] || 0}</span>
-          <span style="color:var(--border)"> / </span>
-          <span class="class-b">${black[r.key] || 0}</span>
-        </div>
-      </div>
-    </div>
-  `).join('');
-}
-
-// ── Keyboard nav ──────────────────────────────────────────────
-document.addEventListener('keydown', e => {
-  if (e.key === 'ArrowRight') step(1);
-  if (e.key === 'ArrowLeft')  step(-1);
-  if (e.key === 'Home')       goTo(0);
-  if (e.key === 'End')        goTo(positions.length - 1);
-});
-
-// Initial render
-render();
-</script>
+<script id="replay-config" type="application/json">{{ {
+  'pgn': game.pgn,
+  'player_color': game.player_color or 'white',
+  'result': game.result or '',
+  'bot_name': game.bot_name or '',
+  'mode': game.mode or '',
+  'worker_url': url_for('static', filename='vendor/stockfish/stockfish-19-lite-single.js')
+} | tojson }}</script>
+<script src="{{ url_for('static', filename='js/replay-page.js') }}"></script>
 {% endblock %}

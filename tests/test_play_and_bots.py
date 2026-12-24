@@ -90,14 +90,17 @@ def test_templates_render_browser_engine_license_and_progress_bar(app, client):
     assert 'bots-config.js' in home_html
 
     play_html = client.get('/play?mode=bot&bot=recruit&color=white').get_data(as_text=True)
+    play_page_js = client.get('/static/js/play-page.js').get_data(as_text=True)
     assert 'stockfish-client.js' in play_html
     assert 'bot-dialogue.js' in play_html
     assert 'offline-store.js' in play_html
     assert 'pwa-sync.js' in play_html
-    assert '/static/bots/' in play_html
+    assert '/static/bots/' in play_page_js
     assert '/api/move' not in play_html
-    assert "MODE === 'pass_and_play'" in play_html
-    assert 'saveGameOrQueue' in play_html
+    assert '/api/move' not in play_page_js
+    assert '/static/js/play-page.js' in play_html
+    assert "MODE === 'pass_and_play'" in play_page_js
+    assert 'saveGameOrQueue' in play_page_js
 
     from conftest import create_user, get_api_csrf_token, login_as
     create_user(app)
@@ -105,7 +108,7 @@ def test_templates_render_browser_engine_license_and_progress_bar(app, client):
     csrf = get_api_csrf_token(client)
     save_resp = client.post(
         '/api/save',
-        json={'pgn': '1. e4 e5 1-0', 'result': '1-0', 'mode': 'pass_and_play'},
+        json={'pgn': '1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0', 'result': '1-0', 'mode': 'pass_and_play'},
         headers={'X-CSRFToken': csrf},
     )
     token = save_resp.get_json()['token']

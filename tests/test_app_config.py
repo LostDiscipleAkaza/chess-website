@@ -33,7 +33,8 @@ def test_local_startup_allows_default_secret_key_and_sqlite(monkeypatch, tmp_pat
     monkeypatch.delenv('ENV', raising=False)
     monkeypatch.delenv('DATABASE_URL', raising=False)
     app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': f'sqlite:///{tmp_path / "local.db"}'})
-    assert app.config['SECRET_KEY'] == 'dev-secret-change-in-production'
+    assert isinstance(app.config['SECRET_KEY'], str)
+    assert len(app.config['SECRET_KEY']) >= 64
 
 
 def test_database_url_normalizes_postgres_prefix(monkeypatch):
