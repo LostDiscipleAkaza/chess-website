@@ -102,6 +102,11 @@
       animation: fadeIn .3s ease;
     }
     @keyframes fadeIn { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
+    @media (prefers-reduced-motion: reduce) {
+      .chat-msg { animation: none; }
+      #settings-modal .modal-box,
+      #mode-modal .modal-box { animation: none; }
+    }
     .move-history {
       width: 100%;
       max-width: 560px;
@@ -205,8 +210,11 @@
 
     /* ── Highlights ── */
     .square-55d63 { position: relative; touch-action: manipulation; }
-    .highlight-selected { background: rgba(201,168,76,.65) !important; }
-    .highlight-move     { background: rgba(201,168,76,.30) !important; }
+    #board[data-board-theme] .square-55d63.highlight-last-move { background: rgba(129,182,76,.34) !important; }
+    #board[data-board-theme] .square-55d63.highlight-selected { background: rgba(201,168,76,.65) !important; }
+    #board[data-board-theme] .square-55d63.highlight-move     { background: rgba(201,168,76,.30) !important; }
+    #board[data-board-theme] .square-55d63.highlight-premove  { background: rgba(200,70,70,.48) !important; }
+    #board[data-board-theme] .square-55d63.highlight-premove-select { background: rgba(200,70,70,.62) !important; }
     .dot-hint {
       position: absolute;
       top: 50%; left: 50%;
@@ -216,6 +224,9 @@
       border-radius: 50%;
       pointer-events: none;
       z-index: 5;
+    }
+    .dot-hint-premove {
+      background: rgba(200,70,70,.72);
     }
 
     /* ── Board themes ── */
@@ -449,6 +460,7 @@
 <script src="/static/js/game-review.js"></script>
 <script src="/static/js/stockfish-client.js"></script>
 <script src="/static/js/bot-dialogue.js"></script>
+<script src="/static/js/premove.js"></script>
 <script src="/static/js/offline-store.js"></script>
 <script src="/static/js/pwa-sync.js"></script>
 <script src="/static/js/play-page.js"></script>

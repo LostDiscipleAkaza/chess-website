@@ -16,19 +16,37 @@
   var playedOffline   = !navigator.onLine;
   var sessionState    = { authenticated: false, username: null, user_id: null };
 
+  var prefersReducedMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var MOVE_SPEED     = prefersReducedMotion ? 0 : 150;
+  var SNAP_SPEED     = prefersReducedMotion ? 0 : 40;
+  var SNAPBACK_SPEED = prefersReducedMotion ? 0 : 40;
+  var APPEAR_SPEED   = prefersReducedMotion ? 0 : 100;
+  var TRASH_SPEED    = prefersReducedMotion ? 0 : 80;
+
   var chess    = new Chess();
   var moveList = document.getElementById('move-list');
   var engineClient = (MODE === 'bot' && botConfig) ? new ChessEngine.StockfishClient(STOCKFISH_WORKER_URL) : null;
 
   var ppTurn         = 'white';
   var selectedSquare = null;
+  var premoveSelectedSquare = null;
+  var premove        = null; // { from, to, promotion }
+  var lastMoveSquares = { from: null, to: null };
   var prevSelectedBeforePointerDown = null;
+
   var botThinking    = false;
   var gameEnded      = false;
   var isDragging     = false;
+  var boardAnimating = false;
+  var pendingResize  = false;
+  var pendingMoveEndCallback = null;
+  var pendingAnimFallbackTimer = null;
   var ignoreMouseUntil = 0;
+
   var lastEvalWhite  = { type: 'cp', value: 20 };
   var lastPlayerTurnMeta = { fenBefore: null, playerColor: null };
+  var endModalTimer  = null;
 
   var botInfoBar = document.getElementById('bot-info-bar');
   var chatStrip  = document.getElementById('chat-strip');
@@ -250,7 +268,7 @@
     if (e.target === this) this.style.display = 'none';
   });
 
-  // ── Self-hosted Piece SVGs ────────────────────────────────
+  // ── Self-hosted Piece SVGs & Turn State ───────────────────
   function pieceTheme(p) {
     return '/static/img/pieces/' + p + '.svg';
   }
@@ -268,9 +286,25 @@
     return chess.turn() === activeColor();
   }
 
-  // ── Dialogue system ───────────────────────────────────────
-  var dialogueSeq = null;
+  function isWaitingForBot() {
+    if (MODE !== 'bot' || !botConfig) return false;
+    if (gameEnded || chess.game_over()) return false;
+    return chess.turn() !== activeColor();
+  }
+
+  // ── Paced, Board-Aware Dialogue System ────────────────────
+  var chatController = null;
   var greetingTimer = null;
+
+  function cancelGreetingTimer() {
+    if (greetingTimer) {
+      clearTimeout(greetingTimer);
+      greetingTimer = null;
+    }
+    if (chatController) {
+      chatController.markGameplayStarted();
+    }
+  }
 
   function loadBotDialogue() {
     if (!BOT_ID) return;
@@ -280,7 +314,7 @@
         return r.json();
       })
       .then(function (data) {
-        dialogueSeq = new BotDialogue.DialogueSequencer(data);
+        chatController = BotDialogue.createChatController(data);
         showNextGreeting();
       })
       .catch(function (err) {
@@ -289,44 +323,167 @@
   }
 
   function showNextGreeting() {
-    if (!dialogueSeq || gameEnded) return;
-    var step = dialogueSeq.nextGreetingLine();
+    if (!chatController || gameEnded || chess.history().length > 0) return;
+    var step = chatController.nextGreetingLine();
     if (step.line !== null) {
       addChat(step.line);
     }
     if (step.hasMore) {
-      greetingTimer = setTimeout(showNextGreeting, 3000);
+      greetingTimer = setTimeout(showNextGreeting, 3200);
     }
   }
 
   function showEndDialogue(botWon) {
-    if (!dialogueSeq) return;
-    var lines = dialogueSeq.getEndLines(botWon);
-    lines.forEach(function (line, i) {
-      setTimeout(function () { addChat(line); }, i * 2000);
-    });
+    if (!chatController) return;
+    var lines = chatController.getEndLines(botWon);
+    if (lines.length && lines[0]) {
+      addChat(lines[0]);
+    }
   }
 
-  // ── Highlights ────────────────────────────────────────────
-  function clearHighlights() {
-    $('#board .square-55d63').removeClass('highlight-selected highlight-move');
+  // ── Highlights & Premove Rendering ────────────────────────
+  function renderBoardHighlights() {
+    $('#board .square-55d63').removeClass(
+      'highlight-last-move highlight-selected highlight-move highlight-premove highlight-premove-select'
+    );
     $('#board .dot-hint').remove();
+
+    if (lastMoveSquares.from && lastMoveSquares.to) {
+      $('#board .square-' + lastMoveSquares.from).addClass('highlight-last-move');
+      $('#board .square-' + lastMoveSquares.to).addClass('highlight-last-move');
+    }
+
+    if (premove) {
+      $('#board .square-' + premove.from).addClass('highlight-premove');
+      $('#board .square-' + premove.to).addClass('highlight-premove');
+    }
+
+    if (premoveSelectedSquare && window.Premove) {
+      $('#board .square-' + premoveSelectedSquare).addClass('highlight-premove-select');
+      if (gameSettings.highlightMoves) {
+        Premove.getPremoveTargets(chess, premoveSelectedSquare, activeColor()).forEach(function (sq) {
+          var dot = document.createElement('div');
+          dot.className = 'dot-hint dot-hint-premove';
+          $('#board .square-' + sq)
+            .addClass('highlight-premove')
+            .append(dot);
+        });
+      }
+      return;
+    }
+
+    if (selectedSquare) {
+      var legalTargets = chess.moves({ square: selectedSquare, verbose: true });
+      if (!legalTargets.length) {
+        selectedSquare = null;
+        return;
+      }
+      $('#board .square-' + selectedSquare).addClass('highlight-selected');
+      if (gameSettings.highlightMoves) {
+        legalTargets.forEach(function (m) {
+          var dot = document.createElement('div');
+          dot.className = 'dot-hint';
+          $('#board .square-' + m.to)
+            .addClass('highlight-move')
+            .append(dot);
+        });
+      }
+    }
+  }
+
+  function clearHighlights() {
     selectedSquare = null;
+    premoveSelectedSquare = null;
+    renderBoardHighlights();
   }
 
   function selectSquare(sq) {
-    clearHighlights();
+    premoveSelectedSquare = null;
     var legalTargets = chess.moves({ square: sq, verbose: true });
-    if (!legalTargets.length) return;
-    selectedSquare = sq;
-    $('#board .square-' + sq).addClass('highlight-selected');
-    if (gameSettings.highlightMoves) {
-      legalTargets.forEach(function (m) {
-        $('#board .square-' + m.to)
-          .addClass('highlight-move')
-          .append('<div class="dot-hint"></div>');
-      });
+    if (!legalTargets.length) {
+      selectedSquare = null;
+      renderBoardHighlights();
+      return;
     }
+    selectedSquare = sq;
+    renderBoardHighlights();
+  }
+
+  function selectPremoveSquare(sq) {
+    selectedSquare = null;
+    var piece = chess.get(sq);
+    if (!piece || piece.color !== activeColor() || !window.Premove) {
+      premoveSelectedSquare = null;
+      renderBoardHighlights();
+      return;
+    }
+    var targets = Premove.getPremoveTargets(chess, sq, activeColor());
+    if (!targets.length) {
+      premoveSelectedSquare = null;
+      renderBoardHighlights();
+      return;
+    }
+    premoveSelectedSquare = sq;
+    renderBoardHighlights();
+  }
+
+  function setPremove(from, to, promo) {
+    premove = { from: from, to: to, promotion: promo || null };
+    premoveSelectedSquare = null;
+    selectedSquare = null;
+    renderBoardHighlights();
+    if (isWaitingForBot()) {
+      setStatus('Bot is thinking... (Premove ' + from + '-' + to + ', right-click to cancel)');
+    }
+  }
+
+  function clearPremove() {
+    var hadPremove = Boolean(premove || premoveSelectedSquare);
+    premove = null;
+    premoveSelectedSquare = null;
+    renderBoardHighlights();
+    if (hadPremove && isWaitingForBot()) {
+      setStatus('Bot is thinking...');
+    }
+  }
+
+  // ── Animation Synchronizer ────────────────────────────────
+  function finishBoardAnimation() {
+    if (pendingAnimFallbackTimer) {
+      clearTimeout(pendingAnimFallbackTimer);
+      pendingAnimFallbackTimer = null;
+    }
+    boardAnimating = false;
+    renderBoardHighlights();
+    var cb = pendingMoveEndCallback;
+    pendingMoveEndCallback = null;
+    if (pendingResize) {
+      pendingResize = false;
+      resizeBoard();
+    }
+    if (typeof cb === 'function') {
+      cb();
+    }
+  }
+
+  function animateBoardTo(fen, useAnimation, onDone) {
+    if (pendingAnimFallbackTimer) {
+      clearTimeout(pendingAnimFallbackTimer);
+      pendingAnimFallbackTimer = null;
+    }
+    pendingMoveEndCallback = onDone || null;
+
+    if (!useAnimation || MOVE_SPEED === 0) {
+      boardAnimating = false;
+      board.position(fen, false);
+      renderBoardHighlights();
+      finishBoardAnimation();
+      return;
+    }
+
+    boardAnimating = true;
+    board.position(fen, true);
+    pendingAnimFallbackTimer = setTimeout(finishBoardAnimation, MOVE_SPEED + 80);
   }
 
   // ── Promotion picker ──────────────────────────────────────
@@ -382,59 +539,136 @@
   }
 
   // ── Core move executor ────────────────────────────────────
-  function doMove(from, to, promo) {
-    if (promo === undefined && isPromoMove(from, to)) {
-      var movingColor = chess.get(from).color;
-      pickPromotion(movingColor).then(function (chosen) {
-        doMove(from, to, chosen);
-      });
-      return true;
+  function afterPlayerMoveRendered(move, fenBeforePlayerMove) {
+    if (MODE === 'bot' && chatController && !chess.game_over()) {
+      var pLine = chatController.reactToPlayerMove(chess, move, { playerColor: MY_COLOR[0] });
+      if (pLine) addChat(pLine);
     }
 
-    var fenBeforePlayerMove = chess.fen();
-    var move = chess.move({ from: from, to: to, promotion: promo || 'q' });
-    if (!move) return false;
-
-    if (!isDragging) {
-      board.position(chess.fen());
-    }
-
-    appendMove(move.san);
     checkGameOver();
 
     if (!chess.game_over()) {
       if (MODE === 'bot') {
         botThinking = true;
         lastPlayerTurnMeta = { fenBefore: fenBeforePlayerMove, playerColor: move.color };
-        setStatus('Bot is thinking...');
-        setTimeout(function () { fetchBotMove(chess.fen()); }, 150);
+        setStatus(
+          premove
+            ? 'Bot is thinking... (Premove ' + premove.from + '-' + premove.to + ', right-click to cancel)'
+            : 'Bot is thinking...'
+        );
+        var nextFen = chess.fen();
+        setTimeout(function () { fetchBotMove(nextFen); }, 40);
       } else {
         ppTurn = (ppTurn === 'white') ? 'black' : 'white';
         setStatus(ppTurn.charAt(0).toUpperCase() + ppTurn.slice(1) + "'s turn");
       }
+    }
+  }
+
+  function doMove(from, to, promo, opts) {
+    var fromDrag = Boolean(opts && opts.fromDrag);
+
+    if (promo === undefined && isPromoMove(from, to)) {
+      var movingColor = chess.get(from).color;
+      pickPromotion(movingColor).then(function (chosen) {
+        doMove(from, to, chosen, { fromDrag: false });
+      });
+      return true;
+    }
+
+    cancelGreetingTimer();
+    var fenBeforePlayerMove = chess.fen();
+    var move = chess.move({ from: from, to: to, promotion: promo || 'q' });
+    if (!move) return false;
+
+    lastMoveSquares = { from: move.from, to: move.to };
+    selectedSquare = null;
+    premoveSelectedSquare = null;
+    appendMove(move.san);
+
+    if (fromDrag) {
+      // Drop snapback/snap is handled natively by chessboard.js + onSnapEnd.
+      // Sync board for special moves in onSnapEnd without launching a competing animation.
+      afterPlayerMoveRendered(move, fenBeforePlayerMove);
+    } else {
+      animateBoardTo(chess.fen(), true, function () {
+        afterPlayerMoveRendered(move, fenBeforePlayerMove);
+      });
     }
     return true;
   }
 
   // ── Board init ────────────────────────────────────────────
   var board = Chessboard('board', {
-    draggable:   true,
-    position:    'start',
-    orientation: MODE === 'bot' ? MY_COLOR : 'white',
-    pieceTheme:  pieceTheme,
+    draggable:     true,
+    position:      'start',
+    orientation:   MODE === 'bot' ? MY_COLOR : 'white',
+    pieceTheme:    pieceTheme,
+    moveSpeed:     MOVE_SPEED,
+    snapbackSpeed: SNAPBACK_SPEED,
+    snapSpeed:     SNAP_SPEED,
+    appearSpeed:   APPEAR_SPEED,
+    trashSpeed:    TRASH_SPEED,
 
     onDragStart: function (source, piece) {
-      if (!canMove()) return false;
-      if (piece[0] !== activeColor()) return false;
       if (!enableDragMove) return false;
-      isDragging = true;
-      selectSquare(source);
-      return true;
+      if (gameEnded || chess.game_over()) return false;
+      if (piece[0] !== activeColor()) return false;
+
+      if (canMove()) {
+        isDragging = true;
+        selectSquare(source);
+        return true;
+      }
+
+      if (isWaitingForBot()) {
+        isDragging = true;
+        premove = null;
+        selectPremoveSquare(source);
+        return true;
+      }
+
+      return false;
     },
 
     onDrop: function (source, target) {
-      isDragging = false;
+      if (isWaitingForBot()) {
+        isDragging = false;
+        if (source === target) {
+          if (enableClickToMove) {
+            if (prevSelectedBeforePointerDown === source) {
+              clearPremove();
+            } else {
+              selectPremoveSquare(source);
+            }
+          } else {
+            clearPremove();
+          }
+          return 'snapback';
+        }
+
+        if (window.Premove && Premove.isValidPremoveMove(chess, source, target, activeColor())) {
+          if (Premove.isPremovePromotion(chess, source, target, activeColor())) {
+            premoveSelectedSquare = null;
+            renderBoardHighlights();
+            pickPromotion(activeColor()).then(function (chosen) {
+              if (isWaitingForBot()) {
+                setPremove(source, target, chosen);
+              } else if (canMove()) {
+                doMove(source, target, chosen, { fromDrag: false });
+              }
+            });
+          } else {
+            setPremove(source, target, null);
+          }
+        } else {
+          clearPremove();
+        }
+        return 'snapback';
+      }
+
       if (source === target) {
+        isDragging = false;
         if (enableClickToMove) {
           if (prevSelectedBeforePointerDown === source) {
             clearHighlights();
@@ -446,44 +680,62 @@
         }
         return 'snapback';
       }
-      clearHighlights();
+
+      if (!canMove()) {
+        isDragging = false;
+        clearHighlights();
+        return 'snapback';
+      }
 
       if (isPromoMove(source, target)) {
+        isDragging = false;
+        clearHighlights();
         var movingColor = chess.get(source).color;
         pickPromotion(movingColor).then(function (chosen) {
-          var ok = doMove(source, target, chosen);
-          if (!ok) board.position(chess.fen());
+          var ok = doMove(source, target, chosen, { fromDrag: false });
+          if (!ok) {
+            board.position(chess.fen(), false);
+            renderBoardHighlights();
+          }
         });
         return 'snapback';
       }
 
-      var ok = doMove(source, target, undefined);
-      if (!ok) return 'snapback';
+      var ok = doMove(source, target, undefined, { fromDrag: true });
+      isDragging = false;
+      if (!ok) {
+        clearHighlights();
+        return 'snapback';
+      }
     },
 
     onSnapEnd: function () {
       isDragging = false;
-      var keepSelected = selectedSquare;
       board.position(chess.fen(), false);
-      if (keepSelected) {
-        selectSquare(keepSelected);
-      }
+      renderBoardHighlights();
     },
 
     onSnapbackEnd: function () {
       isDragging = false;
-      if (selectedSquare) {
-        selectSquare(selectedSquare);
+      renderBoardHighlights();
+    },
+
+    onMoveEnd: function () {
+      if (boardAnimating) {
+        finishBoardAnimation();
+      } else {
+        renderBoardHighlights();
       }
     },
   });
 
   function resizeBoard() {
-    var keepSelected = selectedSquare;
-    board.resize();
-    if (keepSelected) {
-      selectSquare(keepSelected);
+    if (boardAnimating || isDragging) {
+      pendingResize = true;
+      return;
     }
+    board.resize();
+    renderBoardHighlights();
   }
   resizeBoard();
   window.addEventListener('resize', resizeBoard);
@@ -506,6 +758,7 @@
       return;
     }
 
+    var expectedFen = fen;
     var turnBeforeBot = chess.turn();
     var legalMovesUci = chess.moves({ verbose: true }).map(function (m) {
       return m.from + m.to + (m.promotion || '');
@@ -525,21 +778,21 @@
     beforePromise
       .then(function (beforeScore) {
         scoreBeforePlayerWhite = beforeScore;
-        return engineClient.getBotMove(fen, botConfig, legalMovesUci);
+        return engineClient.getBotMove(expectedFen, botConfig, legalMovesUci);
       })
       .then(function (botRes) {
-        if (gameEnded) return null;
+        if (gameEnded || chess.fen() !== expectedFen) return null;
         if (botRes.rawScore) {
           return { botRes: botRes, rawAfterPlayer: botRes.rawScore };
         }
-        return engineClient.evaluatePosition(fen, { depth: 6, movetime: 80 })
+        return engineClient.evaluatePosition(expectedFen, { depth: 6, movetime: 80 })
           .then(function (evalRes) {
             return { botRes: botRes, rawAfterPlayer: evalRes.rawScore };
           });
       })
       .then(function (bundle) {
         botThinking = false;
-        if (!bundle || gameEnded) return;
+        if (!bundle || gameEnded || chess.fen() !== expectedFen) return;
 
         var uci = bundle.botRes.move;
         var scoreAfterPlayerWhite = GameReview.toWhiteScore(
@@ -559,24 +812,43 @@
           return;
         }
 
-        board.position(chess.fen());
+        lastMoveSquares = { from: move.from, to: move.to };
         appendMove(move.san);
 
-        var event = BotDialogue.detectBotEvent({
-          botMove: move,
-          inCheckAfterBotMove: chess.in_check(),
-          playerScoreBeforeWhite: scoreBeforePlayerWhite,
-          playerScoreAfterWhite: scoreAfterPlayerWhite,
-          playerColor: lastPlayerTurnMeta.playerColor,
-        });
+        animateBoardTo(chess.fen(), true, function () {
+          if (gameEnded) return;
 
-        if (dialogueSeq) {
-          var line = dialogueSeq.consumeTurn(event);
-          if (line) addChat(line);
-        }
+          if (chatController) {
+            var line = chatController.reactToBotMove(chess, move, {
+              inCheckAfterBotMove: chess.in_check(),
+              playerScoreBeforeWhite: scoreBeforePlayerWhite,
+              playerScoreAfterWhite: scoreAfterPlayerWhite,
+              playerColor: lastPlayerTurnMeta.playerColor,
+            });
+            if (line) addChat(line);
+          }
 
-        checkGameOver();
-        if (!chess.game_over()) {
+          checkGameOver();
+          if (gameEnded || chess.game_over()) {
+            premove = null;
+            premoveSelectedSquare = null;
+            renderBoardHighlights();
+            return;
+          }
+
+          // Execute queued premove if it remains strictly legal after the bot moved
+          if (premove && window.Premove) {
+            var queued = premove;
+            premove = null;
+            premoveSelectedSquare = null;
+            renderBoardHighlights();
+            var legalPremove = Premove.findMatchingLegalMove(chess, queued);
+            if (legalPremove) {
+              doMove(legalPremove.from, legalPremove.to, legalPremove.promotion, { fromDrag: false });
+              return;
+            }
+          }
+
           setStatus('Your turn');
           lastEvalWhite = null;
           var fenAfterBot = chess.fen();
@@ -590,7 +862,7 @@
             .catch(function (err) {
               console.warn('Background position eval failed:', err);
             });
-        }
+        });
       })
       .catch(function (err) {
         botThinking = false;
@@ -625,6 +897,11 @@
   function checkGameOver() {
     if (!chess.game_over()) return;
     gameEnded = true;
+    cancelGreetingTimer();
+    premove = null;
+    premoveSelectedSquare = null;
+    renderBoardHighlights();
+
     var title, body, result, botWon;
     if (chess.in_checkmate()) {
       var winner = chess.turn() === 'w' ? 'Black' : 'White';
@@ -644,7 +921,7 @@
       setStatus(title);
       if (MODE === 'bot') {
         showEndDialogue(botWon);
-        setTimeout(function () { showModal(title, body, result); }, 5000);
+        endModalTimer = setTimeout(function () { showModal(title, body, result); }, 1400);
       } else {
         showModal(title, body, result);
       }
@@ -735,6 +1012,8 @@
     if (gameEnded || chess.game_over()) return;
     gameEnded = true;
     botThinking = false;
+    cancelGreetingTimer();
+    premove = null;
     clearHighlights();
     if (MODE === 'pass_and_play') {
       var turnColor = chess.turn();
@@ -818,7 +1097,7 @@
         : (MODE === 'bot' ? MY_COLOR : 'white');
       if (board && board.orientation) {
         board.orientation(orientation);
-        if (selectedSquare) selectSquare(selectedSquare);
+        renderBoardHighlights();
       }
     } catch (e) {
       console.warn('Could not flip board:', e);
@@ -845,6 +1124,7 @@
   });
   document.getElementById('highlight-moves').addEventListener('change', function () {
     gameSettings.highlightMoves = this.checked;
+    renderBoardHighlights();
   });
   document.getElementById('flip-board').addEventListener('change', function () {
     gameSettings.flipBoard = this.checked;
@@ -859,10 +1139,21 @@
   applyBoardTheme();
   if (gameSettings.flipBoard) applyBoardFlip();
 
-  // ── Touch-safe Click-to-Move ──────────────────────────────
+  // ── Touch-safe Click-to-Move & Click-to-Premove ───────────
   (function setupTouchAndClickToMove() {
     var boardEl = document.getElementById('board');
     var startX, startY;
+
+    boardEl.addEventListener('contextmenu', function (e) {
+      if (premove || premoveSelectedSquare || selectedSquare) {
+        e.preventDefault();
+        premove = null;
+        clearHighlights();
+        if (isWaitingForBot()) {
+          setStatus('Bot is thinking...');
+        }
+      }
+    });
 
     boardEl.addEventListener('touchend', function () {
       ignoreMouseUntil = Date.now() + 600;
@@ -883,17 +1174,16 @@
     boardEl.addEventListener('pointerdown', function (e) {
       startX = e.clientX;
       startY = e.clientY;
-      prevSelectedBeforePointerDown = selectedSquare;
+      prevSelectedBeforePointerDown = isWaitingForBot() ? premoveSelectedSquare : selectedSquare;
     });
 
     boardEl.addEventListener('pointerup', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (!enableClickToMove || isDragging) return;
 
       var dx = e.clientX - startX;
       var dy = e.clientY - startY;
       if (Math.sqrt(dx * dx + dy * dy) > 8) return;
-
-      if (!canMove()) return;
 
       var boardRect = boardEl.getBoundingClientRect();
       var x = e.clientX - boardRect.left;
@@ -902,6 +1192,55 @@
       if (!sq) return;
 
       var clickedPiece = chess.get(sq);
+
+      if (isWaitingForBot()) {
+        if (premoveSelectedSquare !== null) {
+          if (sq === premoveSelectedSquare) {
+            clearPremove();
+            return;
+          }
+          if (window.Premove && Premove.isValidPremoveMove(chess, premoveSelectedSquare, sq, activeColor())) {
+            var pFrom = premoveSelectedSquare;
+            if (Premove.isPremovePromotion(chess, pFrom, sq, activeColor())) {
+              premoveSelectedSquare = null;
+              renderBoardHighlights();
+              pickPromotion(activeColor()).then(function (chosen) {
+                if (isWaitingForBot()) {
+                  setPremove(pFrom, sq, chosen);
+                } else if (canMove()) {
+                  doMove(pFrom, sq, chosen, { fromDrag: false });
+                }
+              });
+            } else {
+              setPremove(pFrom, sq, null);
+            }
+            return;
+          }
+          if (clickedPiece && clickedPiece.color === activeColor()) {
+            premove = null;
+            selectPremoveSquare(sq);
+            return;
+          }
+          clearPremove();
+          return;
+        }
+
+        if (premove) {
+          var prevPremoveFrom = premove.from;
+          clearPremove();
+          if (clickedPiece && clickedPiece.color === activeColor() && sq !== prevPremoveFrom) {
+            selectPremoveSquare(sq);
+          }
+          return;
+        }
+
+        if (clickedPiece && clickedPiece.color === activeColor()) {
+          selectPremoveSquare(sq);
+        }
+        return;
+      }
+
+      if (!canMove()) return;
 
       if (selectedSquare !== null) {
         if (sq === selectedSquare) { clearHighlights(); return; }
@@ -915,7 +1254,7 @@
                         .some(function (m) { return m.to === sq; });
         var from = selectedSquare;
         clearHighlights();
-        if (legal) doMove(from, sq);
+        if (legal) doMove(from, sq, undefined, { fromDrag: false });
         return;
       }
 
@@ -942,7 +1281,9 @@
 
   // ── Init ──────────────────────────────────────────────────
   window.addEventListener('beforeunload', function () {
-    if (greetingTimer) clearTimeout(greetingTimer);
+    cancelGreetingTimer();
+    if (endModalTimer) clearTimeout(endModalTimer);
+    if (pendingAnimFallbackTimer) clearTimeout(pendingAnimFallbackTimer);
     if (engineClient) engineClient.terminate();
   });
 

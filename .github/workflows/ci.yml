@@ -34,7 +34,7 @@ jobs:
 
       - name: Run JavaScript tests and syntax check
         run: |
-          node --test tests/js/phase2.test.js tests/js/phase3.test.js tests/js/phase5.test.js
+          node --test tests/js/phase2.test.js tests/js/phase3.test.js tests/js/phase5.test.js tests/js/phase6.test.js
           for f in src/static/js/*.js; do node --check "$f"; done
 
       - name: Run pip-audit on runtime dependencies

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const STATIC_CACHE = 'my-chess-static-' + CACHE_VERSION;
 
 const PRECACHE_URLS = [
@@ -22,6 +22,7 @@ const PRECACHE_URLS = [
   '/static/js/bots-config.js',
   '/static/js/stockfish-client.js',
   '/static/js/bot-dialogue.js',
+  '/static/js/premove.js',
   '/static/js/game-review.js',
   '/static/js/offline-store.js',
   '/static/js/pwa-sync.js',
