@@ -1,4 +1,4 @@
-from flask import Blueprint, abort, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, send_from_directory, url_for
 from flask_login import current_user, login_required
 from models import Game
 from rating import BOT_RATINGS
@@ -21,7 +21,9 @@ def dashboard():
     games = Game.query.filter_by(user_id=current_user.id)\
                       .order_by(Game.played_at.desc())\
                       .limit(5).all()
-    return render_template('dashboard.html', games=games)
+    resp = make_response(render_template('dashboard.html', games=games))
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
 
 
 @game_bp.route('/play')
@@ -34,13 +36,13 @@ def play():
         abort(400)
     if color not in ('white', 'black'):
         abort(400)
-    if mode == 'bot':
-        if bot not in VALID_BOT_IDS:
-            abort(400)
-    else:
-        bot = ''
+    if mode == 'bot' and bot not in VALID_BOT_IDS:
+        abort(400)
 
-    return render_template('play.html', mode=mode, bot=bot, color=color)
+    # Render a user-independent HTML shell (no username, session, or CSRF token).
+    resp = make_response(render_template('play.html'))
+    resp.headers['Cache-Control'] = 'public, max-age=0, must-revalidate'
+    return resp
 
 
 @game_bp.route('/history')
@@ -50,11 +52,39 @@ def history():
     games = Game.query.filter_by(user_id=current_user.id)\
                       .order_by(Game.played_at.desc())\
                       .paginate(page=page, per_page=10, error_out=False)
-    return render_template('history.html', games=games)
+    resp = make_response(render_template('history.html', games=games))
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
 
 
 @game_bp.route('/replay/<token>')
 @login_required
 def replay(token):
     game = Game.query.filter_by(token=token, user_id=current_user.id).first_or_404()
-    return render_template('replay.html', game=game)
+    resp = make_response(render_template('replay.html', game=game))
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@game_bp.route('/sw.js')
+def service_worker():
+    resp = send_from_directory(
+        current_app.static_folder,
+        'sw.js',
+        mimetype='application/javascript',
+    )
+    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    resp.headers['Service-Worker-Allowed'] = '/'
+    return resp
+
+
+@game_bp.route('/manifest.webmanifest')
+@game_bp.route('/manifest.json')
+def web_manifest():
+    resp = send_from_directory(
+        current_app.static_folder,
+        'manifest.webmanifest',
+        mimetype='application/manifest+json',
+    )
+    resp.headers['Cache-Control'] = 'public, max-age=3600'
+    return resp

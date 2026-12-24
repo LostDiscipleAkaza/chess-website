@@ -37,6 +37,7 @@ def test_local_startup_allows_default_secret_key_and_sqlite(monkeypatch, tmp_pat
 
 
 def test_database_url_normalizes_postgres_prefix(monkeypatch):
+    import app as app_module
     from app import _normalize_database_url
     from extensions import db
 
@@ -51,5 +52,45 @@ def test_database_url_normalizes_postgres_prefix(monkeypatch):
     monkeypatch.setenv('SECRET_KEY', 'test-secret')
     monkeypatch.setenv('DATABASE_URL', 'postgres://user:pass@localhost:5432/mychess')
     monkeypatch.setattr(db, 'create_all', lambda: None)
+    monkeypatch.setattr(app_module, '_ensure_games_columns', lambda: None)
     app = create_app()
     assert app.config['SQLALCHEMY_DATABASE_URI'] == 'postgresql://user:pass@localhost:5432/mychess'
+
+
+def test_legacy_games_table_auto_upgrades_phase3_columns(tmp_path):
+    import sqlite3
+    from sqlalchemy import inspect
+    from extensions import db
+
+    db_file = tmp_path / 'legacy.db'
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        '''
+        CREATE TABLE games (
+            id INTEGER PRIMARY KEY,
+            token VARCHAR(16) UNIQUE NOT NULL,
+            user_id INTEGER,
+            pgn TEXT NOT NULL,
+            result VARCHAR(10),
+            mode VARCHAR(20),
+            bot_name VARCHAR(50),
+            player_color VARCHAR(10),
+            white_accuracy FLOAT,
+            black_accuracy FLOAT,
+            played_at DATETIME
+        )
+        '''
+    )
+    conn.commit()
+    conn.close()
+
+    app = create_app({
+        'TESTING': True,
+        'SQLALCHEMY_DATABASE_URI': f'sqlite:///{db_file}',
+    })
+    with app.app_context():
+        cols = {c['name'] for c in inspect(db.engine).get_columns('games')}
+        assert 'client_uuid' in cols
+        assert 'is_rated' in cols
+        db.session.remove()
+        db.engine.dispose()

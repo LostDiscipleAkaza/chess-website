@@ -1,4 +1,4 @@
-from conftest import create_user, get_csrf_token, login_as
+from conftest import create_user, get_api_csrf_token, login_as
 
 
 def test_user_cannot_access_other_users_games(app, client):
@@ -7,7 +7,7 @@ def test_user_cannot_access_other_users_games(app, client):
 
     # Alice saves a game
     login_as(client, username='alice')
-    csrf = get_csrf_token(client, '/play')
+    csrf = get_api_csrf_token(client)
     save_resp = client.post(
         '/api/save',
         json={

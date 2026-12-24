@@ -2,10 +2,12 @@ import mimetypes
 import os
 from flask import Flask, jsonify, redirect, request, url_for
 from flask_wtf.csrf import CSRFError
+from sqlalchemy import inspect, text
 from extensions import csrf, db, login_manager
 
 mimetypes.add_type('application/wasm', '.wasm')
 mimetypes.add_type('application/javascript', '.js')
+mimetypes.add_type('application/manifest+json', '.webmanifest')
 
 
 def _is_production(test_config=None):
@@ -25,6 +27,26 @@ def _normalize_database_url(raw_url):
     if url.startswith('postgres://'):
         url = url.replace('postgres://', 'postgresql://', 1)
     return url
+
+
+def _ensure_games_columns():
+    """Add Phase 3 columns idempotently on pre-existing SQLite/Postgres databases."""
+    inspector = inspect(db.engine)
+    if 'games' not in inspector.get_table_names():
+        return
+    cols = {c['name'] for c in inspector.get_columns('games')}
+    dialect = db.engine.dialect.name
+    stmts = []
+    if 'client_uuid' not in cols:
+        stmts.append('ALTER TABLE games ADD COLUMN client_uuid VARCHAR(36)')
+        stmts.append('CREATE UNIQUE INDEX IF NOT EXISTS ix_games_client_uuid ON games (client_uuid)')
+    if 'is_rated' not in cols:
+        default_true = 'TRUE' if dialect == 'postgresql' else '1'
+        stmts.append(f'ALTER TABLE games ADD COLUMN is_rated BOOLEAN NOT NULL DEFAULT {default_true}')
+    if stmts:
+        with db.engine.begin() as conn:
+            for sql in stmts:
+                conn.execute(text(sql))
 
 
 def create_app(test_config=None):
@@ -79,6 +101,7 @@ def create_app(test_config=None):
 
     with app.app_context():
         db.create_all()
+        _ensure_games_columns()
 
     return app
 

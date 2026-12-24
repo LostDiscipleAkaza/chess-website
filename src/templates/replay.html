@@ -3,21 +3,26 @@
 
 {% block head %}
 <link rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.css" />
+      href="{{ url_for('static', filename='vendor/chessboard/chessboard-1.0.0.min.css') }}" />
 <style>
   .review-layout {
     display: grid;
-    grid-template-columns: 180px auto 280px;
+    grid-template-columns: 1fr;
     gap: 1rem;
-    padding: 1rem 1.5rem;
+    padding: 0.75rem 0.25rem;
     align-items: start;
-    min-height: calc(100vh - 56px);
   }
 
   /* Eval bar */
-  .eval-col { display: flex; flex-direction: column; align-items: center; gap: .4rem; padding-top: 2.5rem; }
+  .eval-col {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: .6rem;
+  }
   .eval-bar-wrap {
-    width: 20px; height: 480px;
+    width: 20px; height: 220px;
     background: #ca3431;
     border-radius: 4px;
     overflow: hidden;
@@ -37,18 +42,30 @@
   }
 
   /* Board col */
-  .board-col { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
-  #replay-board { width: 480px !important; }
+  .board-col { display: flex; flex-direction: column; align-items: center; gap: .75rem; width: 100%; }
+  #replay-board { width: 100% !important; max-width: 480px; }
 
   /* Nav controls */
   .replay-nav {
-    display: flex; gap: .4rem; align-items: center;
+    display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; justify-content: center;
   }
   .replay-nav button {
     background: var(--surface); border: 1px solid var(--border);
     color: var(--text); border-radius: var(--radius);
     padding: .4rem .8rem; cursor: pointer; font-size: .85rem;
+    min-height: 44px; min-width: 44px;
     transition: border-color .15s;
+  }
+  @media (min-width: 900px) {
+    .review-layout {
+      grid-template-columns: 120px minmax(320px, 480px) 280px;
+      justify-content: center;
+      gap: 1.25rem;
+      padding: 1rem 1.5rem;
+      min-height: calc(100dvh - 56px);
+    }
+    .eval-col { flex-direction: column; padding-top: 2.5rem; gap: .4rem; }
+    .eval-bar-wrap { height: 480px; }
   }
   .replay-nav button:hover { border-color: var(--accent); color: var(--accent); }
   .replay-nav .move-indicator {
@@ -271,9 +288,9 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
+<script src="{{ url_for('static', filename='vendor/jquery/jquery-3.7.1.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/chess.js/chess.min.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/chessboard/chessboard-1.0.0.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/bots-config.js') }}"></script>
 <script src="{{ url_for('static', filename='js/stockfish-client.js') }}"></script>
 <script src="{{ url_for('static', filename='js/game-review.js') }}"></script>
@@ -284,15 +301,7 @@ const GAME_RESULT          = {{ (game.result or '') | tojson }};
 const GAME_BOT             = {{ (game.bot_name or '') | tojson }};
 const GAME_MODE            = {{ (game.mode or '') | tojson }};
 const STOCKFISH_WORKER_URL = {{ url_for('static', filename='vendor/stockfish/stockfish-19-lite-single.js') | tojson }};
-const WIKI = {
-  wK:'4/42/Chess_klt45.svg', wQ:'1/15/Chess_qlt45.svg',
-  wR:'7/72/Chess_rlt45.svg', wB:'b/b1/Chess_blt45.svg',
-  wN:'7/70/Chess_nlt45.svg', wP:'4/45/Chess_plt45.svg',
-  bK:'f/f0/Chess_kdt45.svg', bQ:'4/47/Chess_qdt45.svg',
-  bR:'f/ff/Chess_rdt45.svg', bB:'9/98/Chess_bdt45.svg',
-  bN:'e/ef/Chess_ndt45.svg', bP:'c/c7/Chess_pdt45.svg',
-};
-const PIECE_THEME = (p) => 'https://upload.wikimedia.org/wikipedia/commons/' + WIKI[p];
+const PIECE_THEME = (p) => '/static/img/pieces/' + p + '.svg';
 
 // Build positions array from PGN
 const chess = new Chess();
@@ -315,8 +324,14 @@ let reviewData = null; // populated after analysis
 const board = Chessboard('replay-board', {
   position: positions[0].fen,
   orientation: PLAYER_COLOR,
-  pieceTheme: PIECE_THEME,   // now a function, chessboard.js accepts both
+  pieceTheme: PIECE_THEME,
 });
+
+function resizeReplayBoard() {
+  board.resize();
+}
+resizeReplayBoard();
+window.addEventListener('resize', resizeReplayBoard);
 
 // ── Navigation ────────────────────────────────────────────────
 function goTo(idx) {

@@ -5,6 +5,7 @@
 <div class="history-page">
   <h1>Game History</h1>
   {% if games.items %}
+  <div class="table-scroll" role="region" aria-label="Game History" tabindex="0">
   <table class="games-table">
     <thead>
       <tr><th>Date</th><th>Mode</th><th>Opponent</th><th>Color</th><th>Result</th><th></th></tr>
@@ -13,7 +14,10 @@
       {% for game in games.items %}
       <tr>
         <td>{{ game.played_at.strftime('%b %d, %Y %H:%M') }}</td>
-        <td>{{ (game.mode or 'unknown').replace('_', ' ').title() }}</td>
+        <td>
+          {{ (game.mode or 'unknown').replace('_', ' ').title() }}
+          {% if game.mode == 'bot' and not game.is_rated %}<span class="badge-unrated">Unrated</span>{% endif %}
+        </td>
         <td>{{ game.bot_name or '—' }}</td>
         <td>{{ (game.player_color or 'white').title() }}</td>
         <td class="result result-{{ game.result }}">{{ game.result }}</td>
@@ -22,6 +26,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 
   <div class="pagination">
     {% if games.has_prev %}

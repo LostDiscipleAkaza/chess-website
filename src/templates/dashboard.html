@@ -32,6 +32,7 @@
   {% if games %}
   <section class="recent-games">
     <h2>Recent Games</h2>
+    <div class="table-scroll" role="region" aria-label="Recent Games" tabindex="0">
     <table class="games-table">
       <thead>
         <tr><th>Date</th><th>Mode</th><th>Opponent</th><th>Result</th><th></th></tr>
@@ -40,7 +41,10 @@
         {% for game in games %}
         <tr>
           <td>{{ game.played_at.strftime('%b %d, %Y') }}</td>
-          <td>{{ (game.mode or 'unknown').replace('_', ' ').title() }}</td>
+          <td>
+            {{ (game.mode or 'unknown').replace('_', ' ').title() }}
+            {% if game.mode == 'bot' and not game.is_rated %}<span class="badge-unrated">Unrated</span>{% endif %}
+          </td>
           <td>{{ game.bot_name or '—' }}</td>
           <td class="result result-{{ game.result }}">{{ game.result }}</td>
           <td><a href="{{ url_for('game.replay', token=game.token) }}">Replay</a></td>
@@ -48,6 +52,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
   </section>
   {% endif %}
 </div>

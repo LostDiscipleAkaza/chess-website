@@ -68,6 +68,21 @@ def test_static_bot_json_files_and_js_config_match_backend_ratings(client):
         assert get_bot_rating(bot_id) == BOT_RATINGS[bot_id]
 
 
+def test_no_runtime_third_party_asset_requests(client):
+    forbidden_hosts = (
+        'cdnjs.cloudflare.com',
+        'fonts.googleapis.com',
+        'fonts.gstatic.com',
+        'upload.wikimedia.org',
+    )
+    for folder in ('templates', 'static/css', 'static/js'):
+        for path in (SRC_DIR / folder).rglob('*'):
+            if path.is_file() and path.suffix in ('.html', '.css', '.js'):
+                text = path.read_text(encoding='utf-8')
+                for host in forbidden_hosts:
+                    assert host not in text, f'Found third-party host {host} in {path}'
+
+
 def test_templates_render_browser_engine_license_and_progress_bar(app, client):
     home_html = client.get('/').get_data(as_text=True)
     assert 'GPL-3.0' in home_html
@@ -77,15 +92,17 @@ def test_templates_render_browser_engine_license_and_progress_bar(app, client):
     play_html = client.get('/play?mode=bot&bot=recruit&color=white').get_data(as_text=True)
     assert 'stockfish-client.js' in play_html
     assert 'bot-dialogue.js' in play_html
+    assert 'offline-store.js' in play_html
+    assert 'pwa-sync.js' in play_html
     assert '/static/bots/' in play_html
     assert '/api/move' not in play_html
     assert "MODE === 'pass_and_play'" in play_html
-    assert "res.status === 401" in play_html
+    assert 'saveGameOrQueue' in play_html
 
-    from conftest import create_user, get_csrf_token, login_as
+    from conftest import create_user, get_api_csrf_token, login_as
     create_user(app)
     login_as(client)
-    csrf = get_csrf_token(client, '/play')
+    csrf = get_api_csrf_token(client)
     save_resp = client.post(
         '/api/save',
         json={'pgn': '1. e4 e5 1-0', 'result': '1-0', 'mode': 'pass_and_play'},
