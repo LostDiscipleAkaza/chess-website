@@ -1,6 +1,7 @@
 from urllib.parse import urlsplit
 from flask import Blueprint, render_template, redirect, url_for, request, flash
 from flask_login import login_user, logout_user, login_required, current_user
+from sqlalchemy.exc import IntegrityError
 from models import db, User
 
 auth_bp = Blueprint('auth', __name__)
@@ -27,11 +28,23 @@ def register():
 
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
-        email = request.form.get('email', '').strip()
+        email = request.form.get('email', '').strip().lower()
         password = request.form.get('password', '')
 
         if not username or not email or not password:
             flash('All fields are required.', 'error')
+            return render_template('register.html')
+
+        if len(username) > 64:
+            flash('Username must be 64 characters or fewer.', 'error')
+            return render_template('register.html')
+
+        if len(email) > 120 or '@' not in email or '.' not in email.split('@')[-1]:
+            flash('Please enter a valid email address.', 'error')
+            return render_template('register.html')
+
+        if len(password) < 6:
+            flash('Password must be at least 6 characters.', 'error')
             return render_template('register.html')
 
         if User.query.filter_by(username=username).first():
@@ -45,7 +58,12 @@ def register():
         user = User(username=username, email=email)
         user.set_password(password)
         db.session.add(user)
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash('Username or email already registered.', 'error')
+            return render_template('register.html')
 
         login_user(user)
         return redirect(url_for('game.dashboard'))

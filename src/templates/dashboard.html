@@ -5,7 +5,7 @@
 <div class="dashboard">
   <header class="dash-header">
     <h1>Welcome back, <span class="accent">{{ current_user.username }}</span></h1>
-    <p>Choose a mode to start playing. Rating: <span class="accent">{{ current_user.rating }}</span></p>
+    <p>Choose a mode to start playing. Rating: <span class="accent">{{ current_user.rating or 1200 }}</span></p>
   </header>
 
   <section class="mode-cards">
@@ -40,7 +40,7 @@
         {% for game in games %}
         <tr>
           <td>{{ game.played_at.strftime('%b %d, %Y') }}</td>
-          <td>{{ game.mode.replace('_', ' ').title() }}</td>
+          <td>{{ (game.mode or 'unknown').replace('_', ' ').title() }}</td>
           <td>{{ game.bot_name or '—' }}</td>
           <td class="result result-{{ game.result }}">{{ game.result }}</td>
           <td><a href="{{ url_for('game.replay', token=game.token) }}">Replay</a></td>
@@ -55,6 +55,15 @@
 
 {% block scripts %}
 <script>
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   fetch('/api/bots')
     .then(function(r) {
       if (!r.ok) throw new Error('Failed to load bots');
@@ -63,14 +72,18 @@
     .then(function(bots) {
       var grid = document.getElementById('bot-grid');
       grid.innerHTML = bots.map(function(bot) {
+        var name = escapeHtml(bot.name);
+        var desc = escapeHtml(bot.description);
+        var elo  = escapeHtml(bot.elo);
+        var id   = escapeHtml(bot.id);
         return '<div class="bot-card">' +
-          '<div class="bot-initial">' + bot.name.charAt(0) + '</div>' +
-          '<h3>' + bot.name + '</h3>' +
-          '<p class="bot-elo">Elo ~' + bot.elo + '</p>' +
-          '<p class="bot-desc">' + bot.description + '</p>' +
+          '<div class="bot-initial">' + name.charAt(0) + '</div>' +
+          '<h3>' + name + '</h3>' +
+          '<p class="bot-elo">Elo ~' + elo + '</p>' +
+          '<p class="bot-desc">' + desc + '</p>' +
           '<div class="bot-actions">' +
-            '<button type="button" class="btn-sm" onclick="startGame(\'' + bot.id + '\',\'white\')">White</button>' +
-            '<button type="button" class="btn-sm btn-outline" onclick="startGame(\'' + bot.id + '\',\'black\')">Black</button>' +
+            '<button type="button" class="btn-sm" onclick="startGame(\'' + id + '\',\'white\')">White</button>' +
+            '<button type="button" class="btn-sm btn-outline" onclick="startGame(\'' + id + '\',\'black\')">Black</button>' +
           '</div>' +
         '</div>';
       }).join('');

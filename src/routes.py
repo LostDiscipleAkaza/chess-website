@@ -46,7 +46,7 @@ def play():
 @game_bp.route('/history')
 @login_required
 def history():
-    page = request.args.get('page', 1, type=int)
+    page = max(1, request.args.get('page', 1, type=int))
     games = Game.query.filter_by(user_id=current_user.id)\
                       .order_by(Game.played_at.desc())\
                       .paginate(page=page, per_page=10, error_out=False)

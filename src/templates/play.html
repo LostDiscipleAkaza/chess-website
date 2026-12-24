@@ -239,6 +239,7 @@
   <div class="board-wrapper">
     <div id="board" data-board-theme="classic"></div>
     <div class="board-status" id="board-status">Waiting...</div>
+    <button id="btn-retry-bot" type="button" class="btn-sm btn-outline" style="display:none">Retry Bot Move</button>
   </div>
 
   <div class="move-history">
@@ -285,7 +286,7 @@
     <h2 style="margin-top: 0;">Game Settings</h2>
     
     <div style="margin: 1.2rem 0;">
-      <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Board Theme</label>
+      <label for="board-theme" style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Board Theme</label>
       <select id="board-theme" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface2); color: var(--text); cursor: pointer;">
         <option value="classic">Classic Gold</option>
         <option value="green">Chess.com Green</option>
@@ -296,7 +297,7 @@
     </div>
 
     <div style="margin: 1.2rem 0;">
-      <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Piece Movement Style</label>
+      <label for="movement-style" style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Piece Movement Style</label>
       <select id="movement-style" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface2); color: var(--text); cursor: pointer;">
         <option value="drag">Drag only</option>
         <option value="click">Click-to-move only</option>
@@ -352,6 +353,7 @@
 
   var ppTurn         = 'white';
   var selectedSquare = null;
+  var prevSelectedBeforePointerDown = null;
   var botThinking    = false;
   var gameEnded      = false;
   var prevFen        = null;
@@ -497,10 +499,9 @@
 
   // ── Promotion picker ─────────────────────────────────────────
   function isPromoMove(from, to) {
-    var p = chess.get(from);
-    if (!p || p.type !== 'p') return false;
-    return (p.color === 'w' && to[1] === '8') ||
-           (p.color === 'b' && to[1] === '1');
+    return chess.moves({ square: from, verbose: true }).some(function(m) {
+      return m.to === to && m.flags.indexOf('p') !== -1;
+    });
   }
 
   function pickPromotion(color) {
@@ -586,8 +587,19 @@
 
     onDrop: function(source, target) {
       isDragging = false;  // ← Mark drag complete
+      if (source === target) {
+        if (enableClickToMove) {
+          if (prevSelectedBeforePointerDown === source) {
+            clearHighlights();
+          } else {
+            selectSquare(source);
+          }
+        } else {
+          clearHighlights();
+        }
+        return 'snapback';
+      }
       clearHighlights();
-      if (source === target) return 'snapback';
 
       if (isPromoMove(source, target)) {
         var movingColor = chess.get(source).color;
@@ -604,7 +616,11 @@
 
     onSnapEnd: function() {
       isDragging = false;  // ← Ensure drag is marked complete
-      board.position(chess.fen());
+      var keepSelected = selectedSquare;
+      board.position(chess.fen(), false);
+      if (keepSelected) {
+        selectSquare(keepSelected);
+      }
     },
   });
 
@@ -619,7 +635,17 @@
   window.addEventListener('resize', resizeBoard);
 
   // ── Bot API ──────────────────────────────────────────────────
+  var retryBotBtn = document.getElementById('btn-retry-bot');
+  retryBotBtn.onclick = function() {
+    if (gameEnded || chess.game_over() || botThinking) return;
+    retryBotBtn.style.display = 'none';
+    botThinking = true;
+    setStatus('Bot is thinking...');
+    fetchBotMove(chess.fen());
+  };
+
   function fetchBotMove(fen) {
+    retryBotBtn.style.display = 'none';
     fetch('/api/move', {
       method: 'POST',
       headers: {
@@ -639,6 +665,7 @@
       var data = res.data;
       if (!res.ok || data.error) {
         setStatus('Engine error: ' + (data.error || ('HTTP ' + res.status)));
+        retryBotBtn.style.display = 'inline-block';
         return;
       }
       var uci  = data.move;
@@ -663,11 +690,17 @@
         }
         checkGameOver();
         if (!chess.game_over()) setStatus('Your turn');
+      } else {
+        setStatus('Engine returned an illegal move.');
+        retryBotBtn.style.display = 'inline-block';
       }
     })
     .catch(function() {
       botThinking = false;
-      if (!gameEnded) setStatus('Connection error — try again');
+      if (!gameEnded) {
+        setStatus('Connection error — try again');
+        retryBotBtn.style.display = 'inline-block';
+      }
     });
   }
 
@@ -712,9 +745,13 @@
       botWon = false;
     }
     if (title) {
-      // Show end dialogue immediately, modal after 5 seconds
-      if (MODE === 'bot') showEndDialogue(botWon);
-      setTimeout(function() { showModal(title, body, result); }, 5000);
+      setStatus(title);
+      if (MODE === 'bot') {
+        showEndDialogue(botWon);
+        setTimeout(function() { showModal(title, body, result); }, 5000);
+      } else {
+        showModal(title, body, result);
+      }
     }
   }
 
@@ -942,6 +979,7 @@
     boardEl.addEventListener('pointerdown', function(e) {
       startX = e.clientX;
       startY = e.clientY;
+      prevSelectedBeforePointerDown = selectedSquare;
     });
 
     boardEl.addEventListener('pointerup', function(e) {
@@ -1001,13 +1039,19 @@
   // ── Start ────────────────────────────────────────────────────
   if (MODE === 'bot' && BOT_ID) {
     fetch('/api/bots')
-      .then(function(r) { return r.json(); })
+      .then(function(r) {
+        if (!r.ok) throw new Error('Failed to load bots');
+        return r.json();
+      })
       .then(function(bots) {
         var bot = bots.find(function(b) { return b.id === BOT_ID; });
         if (bot) {
           document.getElementById('bot-avatar').textContent = bot.name.charAt(0);
           document.getElementById('bot-name').textContent   = bot.name;
         }
+      })
+      .catch(function(err) {
+        console.warn('Could not load bot metadata:', err);
       });
     loadBotDialogue();
     if (MY_COLOR === 'black') {

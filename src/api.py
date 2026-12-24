@@ -25,16 +25,21 @@ def bot_move():
 
     if not fen:
         return jsonify({'error': 'fen is required'}), 400
+    if bot_id not in BOT_RATINGS:
+        return jsonify({'error': 'Invalid bot_id'}), 400
 
     try:
-        chess.Board(fen)
+        board = chess.Board(fen)
     except ValueError:
         return jsonify({'error': 'invalid FEN'}), 400
+
+    if board.is_game_over():
+        return jsonify({'error': 'Game is already over'}), 400
 
     try:
         bot_uci, new_fen = get_bot_move(fen, bot_id)
     except Exception as e:
-        return jsonify({'error': f'Engine failed: {str(e)}'}), 500
+        return jsonify({'error': f'Engine failed: {str(e)}'}), 502
 
     event = detect_event(fen, new_fen, bot_id)
     line = get_dialogue_line(bot_id, event)
@@ -59,7 +64,7 @@ def review_game():
 
     try:
         game = chess.pgn.read_game(io.StringIO(pgn_str))
-        if game is None:
+        if game is None or game.errors:
             return jsonify({'error': 'invalid PGN'}), 400
     except Exception as e:
         return jsonify({'error': str(e)}), 400
@@ -71,46 +76,49 @@ def review_game():
     board = game.board()
     move_num = 1
 
-    cp_before = _eval_via_api(board.fen())
+    try:
+        cp_before = _eval_via_api(board.fen())
 
-    for move in game.mainline_moves():
-        color = 'white' if board.turn == chess.WHITE else 'black'
-        san = board.san(move)
-        board.push(move)
-        fen_after = board.fen()
+        for move in game.mainline_moves():
+            color = 'white' if board.turn == chess.WHITE else 'black'
+            san = board.san(move)
+            board.push(move)
+            fen_after = board.fen()
 
-        cp_after = _eval_via_api(fen_after)
+            cp_after = _eval_via_api(fen_after)
 
-        if cp_before is not None and cp_after is not None:
-            if color == 'white':
-                cp_loss = max(0, cp_before - cp_after)
+            if cp_before is not None and cp_after is not None:
+                if color == 'white':
+                    cp_loss = max(0, cp_before - cp_after)
+                else:
+                    cp_loss = max(0, cp_after - cp_before)
             else:
-                cp_loss = max(0, cp_after - cp_before)
-        else:
-            cp_loss = None
+                cp_loss = None
 
-        classification, symbol, color_hex = classify_move(cp_loss)
+            classification, symbol, color_hex = classify_move(cp_loss)
 
-        move_entry = {
-            'san': san,
-            'move_num': move_num,
-            'color': color,
-            'cp_loss': cp_loss,
-            'classification': classification,
-            'symbol': symbol,
-            'color_hex': color_hex,
-            'eval_before': cp_before,
-            'eval_after': cp_after,
-        }
-        moves_data.append(move_entry)
+            move_entry = {
+                'san': san,
+                'move_num': move_num,
+                'color': color,
+                'cp_loss': cp_loss,
+                'classification': classification,
+                'symbol': symbol,
+                'color_hex': color_hex,
+                'eval_before': cp_before,
+                'eval_after': cp_after,
+            }
+            moves_data.append(move_entry)
 
-        if color == 'white':
-            white_classifications.append((classification, symbol, color_hex))
-        else:
-            black_classifications.append((classification, symbol, color_hex))
-            move_num += 1
+            if color == 'white':
+                white_classifications.append((classification, symbol, color_hex))
+            else:
+                black_classifications.append((classification, symbol, color_hex))
+                move_num += 1
 
-        cp_before = cp_after
+            cp_before = cp_after
+    except requests.RequestException as e:
+        return jsonify({'error': f'Evaluation engine failed: {str(e)}'}), 502
 
     white_profile = build_style_profile(white_classifications, len(white_classifications))
     black_profile = build_style_profile(black_classifications, len(black_classifications))
@@ -123,17 +131,14 @@ def review_game():
 
 
 def _eval_via_api(fen: str):
-    """Evaluate a position using chess-api.com. Returns centipawns or None."""
-    try:
-        resp = requests.post('https://chess-api.com/v1', json={'fen': fen, 'depth': 8}, timeout=10)
-        resp.raise_for_status()
-        d = resp.json()
-        if d.get('mate') is not None:
-            return None
-        cp = d.get('centipawns')
-        return int(cp) if cp is not None else None
-    except Exception:
+    """Evaluate a position using chess-api.com. Returns centipawns or None for mate."""
+    resp = requests.post('https://chess-api.com/v1', json={'fen': fen, 'depth': 8}, timeout=10)
+    resp.raise_for_status()
+    d = resp.json()
+    if d.get('mate') is not None:
         return None
+    cp = d.get('centipawns')
+    return int(cp) if cp is not None else None
 
 
 @api_bp.route('/save', methods=['POST'])
@@ -151,6 +156,9 @@ def save_game():
 
     if not isinstance(pgn_str, str) or not pgn_str.strip():
         return jsonify({'error': 'pgn is required'}), 400
+    parsed_game = chess.pgn.read_game(io.StringIO(pgn_str))
+    if parsed_game is None or parsed_game.errors:
+        return jsonify({'error': 'Invalid PGN'}), 400
     if mode not in ('bot', 'pass_and_play'):
         return jsonify({'error': 'Invalid mode'}), 400
     if result not in ('1-0', '0-1', '1/2-1/2'):
@@ -208,10 +216,11 @@ def list_bots():
 @api_bp.route('/bot_dialogue/<bot_id>', methods=['GET'])
 def bot_dialogue(bot_id):
     """Return the full dialogue JSON for a bot so the frontend can manage sequencing."""
+    if bot_id not in BOT_RATINGS:
+        return jsonify({'error': 'Unknown bot'}), 404
     bots_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bots')
-    safe_id = os.path.basename(bot_id)
-    path = os.path.join(bots_dir, f'{safe_id}.json')
+    path = os.path.join(bots_dir, f'{bot_id}.json')
     if not os.path.exists(path):
-        path = os.path.join(bots_dir, 'recruit.json')
+        return jsonify({'error': 'Dialogue file not found'}), 404
     with open(path, 'r', encoding='utf-8') as f:
         return jsonify(json.load(f))

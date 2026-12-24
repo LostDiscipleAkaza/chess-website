@@ -7,7 +7,7 @@
     <h1>Login</h1>
     <form method="POST" action="{{ url_for('auth.login') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-      <input type="hidden" name="next" value="{{ request.args.get('next', '') }}" />
+      <input type="hidden" name="next" value="{{ request.form.get('next') or request.args.get('next', '') }}" />
       <div class="form-group">
         <label for="login-username">Username</label>
         <input id="login-username" type="text" name="username" required autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" />

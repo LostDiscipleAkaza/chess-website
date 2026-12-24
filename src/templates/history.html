@@ -13,9 +13,9 @@
       {% for game in games.items %}
       <tr>
         <td>{{ game.played_at.strftime('%b %d, %Y %H:%M') }}</td>
-        <td>{{ game.mode.replace('_', ' ').title() }}</td>
+        <td>{{ (game.mode or 'unknown').replace('_', ' ').title() }}</td>
         <td>{{ game.bot_name or '—' }}</td>
-        <td>{{ game.player_color.title() }}</td>
+        <td>{{ (game.player_color or 'white').title() }}</td>
         <td class="result result-{{ game.result }}">{{ game.result }}</td>
         <td><a href="{{ url_for('game.replay', token=game.token) }}">Replay</a></td>
       </tr>
